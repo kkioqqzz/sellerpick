@@ -1,48 +1,121 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { PALETTE_IDS, PALETTES, type BlockId } from "./detail-design";
+import { checkDetail, issueNotes } from "./detail-check";
 
-// 테무 상품 등록 한도(상품명 500자, 설명 2000자, 핵심 포인트 5개×200자)에 맞춘 상세페이지 구조.
+export const PRODUCT_TYPES = {
+  resell: "브랜드 재판매", baby: "유아용품", pet: "반려동물", beauty: "화장품", supplement: "건강기능식품", fresh: "신선식품",
+  processed: "가공식품", bedding: "침구", apparel: "의류", shoes: "신발", appliance: "가전", furniture: "가구", kitchen: "주방용품",
+  general: "그 밖의 상품",
+} as const;
+
+// 첫 화면을 여는 다섯 가지 방법.
+export const HOOKS = {
+  "내 답 먼저": "고객이 제일 먼저 물을 질문에 첫 줄에서 답한다",
+  "진짜 확인": "고객이 의심하는 점을 먼저 확인시켜 준다",
+  "장면 약속": "쓰고 난 뒤의 장면을 보여 준다",
+  "숫자 하나": "원본에 있는 숫자 하나를 크게 보여 준다",
+  "근거 먼저": "원료·만드는 법 같은 근거로 시작한다",
+} as const;
+
+const keys = <T extends object>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
+const Img = z.number().int().nullable().describe("붙일 원본 이미지 번호(0부터), 없으면 null");
+
 export const DetailPage = z.object({
-  goodsName: z.string().describe("테무 상품명. 검색어를 앞에, 과장·특수문자 없이 60자 안팎"),
-  headline: z.string().describe("상세페이지 맨 위 한 줄 카피"),
-  bulletPoints: z.array(z.string()).describe("구매 이유가 되는 핵심 포인트 3~5개, 각 200자 이내"),
-  description: z.string().describe("상품 설명 본문, 2000자 이내"),
-  sections: z.array(z.object({
-    title: z.string(),
-    body: z.string(),
-    imageIndex: z.number().int().nullable().describe("이 섹션에 붙일 원본 이미지 번호(0부터), 없으면 null"),
-  })).describe("상세페이지 섹션 3~6개: 특징, 사용 장면, 사양, 구성품, 주의사항 순서 권장"),
+  productType: z.enum(keys(PRODUCT_TYPES)),
+  palette: z.enum(PALETTE_IDS).describe("상품 사진의 대표색에 가장 가까운 색조합"),
+  hook: z.object({
+    structure: z.enum(keys(HOOKS)),
+    why: z.string().describe("이 구조를 고른 이유 한 줄 (셀러에게 보여 줌)"),
+  }),
+  hero: z.object({
+    label: z.string().describe("큰 줄 위 작은 알약 문구: 누구에게, 어떤 순간 (15자 안팎)"),
+    headline: z.string().describe("첫 화면 큰 줄: 제품명이 아니라 살 사람의 고민·장면·별명. 20자 안팎, 줄바꿈은 \\n 한 번까지"),
+    sub: z.string().describe("큰 줄 아래 작게: 제품명 · 핵심 사양"),
+    chips: z.array(z.string()).describe("원본에서 확인되는 짧은 특징 2~3개, 각 10자 안팎"),
+    imageIndex: Img,
+  }),
+  forWhom: z.array(z.string()).describe("이런 분께 추천해요: 고객이 실제로 겪는 상황 3줄"),
+  points: z.array(z.object({
+    title: z.string().describe("고객이 하는 말로 쓴 장점 한 줄"),
+    body: z.string().describe("그 근거 한 줄"),
+    imageIndex: Img,
+  })).describe("POINT 3개 (2~4개)"),
+  scenes: z.array(z.object({
+    fact: z.string().describe("원본에 있는 숫자·사양 그대로 (예: 150g)"),
+    scene: z.string().describe("손에 잡히는 장면 (예: 귤 하나 크기)"),
+  })).describe("숫자를 생활 장면으로 2~3개. 원본에 숫자가 없으면 빈 배열"),
+  highlight: z.object({
+    big: z.string().describe("크게 보여 줄 주인공 하나: 짧은 숫자나 말"),
+    label: z.string(),
+    body: z.string().describe("왜 중요한지 한 줄"),
+  }).nullable(),
+  compare: z.object({
+    other: z.string().describe("비교 대상: '일반 ○○'처럼 이름 없이"),
+    rows: z.array(z.object({ label: z.string(), other: z.string(), ours: z.string() })),
+  }).nullable().describe("원본으로 확인되는 차이가 2개 이상일 때만, 아니면 null"),
+  inBox: z.array(z.string()).describe("받는 구성품, 원본 그대로. 모르면 빈 배열"),
+  inBoxImageIndex: Img,
+  howto: z.array(z.string()).describe("쓰는 순서 2~4단계. 원본에 없으면 빈 배열"),
+  spec: z.array(z.object({ label: z.string(), value: z.string() })).describe("상품 정보 표: 원본에 있는 것만"),
+  faq: z.array(z.object({ q: z.string(), a: z.string() })).describe("살까 말까 할 때 묻는 질문 2~3개, 원본으로 답할 수 있는 것만"),
+  goodsName: z.string().describe("테무 상품명: 검색어를 앞에, 과장·특수문자 없이 60자 안팎"),
+  bulletPoints: z.array(z.string()).describe("테무 핵심 포인트 3~5개, 각 200자 이내"),
+  description: z.string().describe("테무 상품 설명 본문, 2000자 이내 일반 글"),
   searchKeywords: z.array(z.string()).describe("고객이 검색할 만한 키워드 5~10개"),
-  checkBeforeUpload: z.array(z.string()).describe("셀러가 올리기 전에 확인할 것: KC 인증, 원산지, 사이즈 표기, 근거 없는 효능 표현 등. 없으면 빈 배열"),
+  checkBeforeUpload: z.array(z.string()).describe("셀러가 올리기 전에 확인할 것. 없으면 빈 배열"),
 });
 export type DetailPage = z.infer<typeof DetailPage>;
+/** 저장되는 상세페이지: AI가 만든 내용 + 셀러가 정한 섹션 순서(숨긴 섹션은 빠짐). */
+export type Detail = DetailPage & { order?: BlockId[] };
 
-const SYSTEM = `너는 한국 위탁판매 셀러를 돕는 상세페이지 작성자다. 공급사 상품 정보를 받아 테무 한국 고객용 상세페이지를 쓴다.
-- 원본에 있는 사실만 쓴다. 원본에 없는 사양·인증·효능·수치는 만들지 말고, 필요한데 없으면 checkBeforeUpload에 적는다.
-- 공급사 문구를 그대로 베끼지 말고 새로 쓴다. 다른 브랜드 이름이나 상표를 상품명에 넣지 않는다.
-- 쉬운 한국어, 짧은 문장. 이모지와 과장(최고, 1위, 100% 등)은 쓰지 않는다.`;
+const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자이너다. 위탁판매 셀러가 넘긴 공급사 상품 정보로 테무 한국 고객용 상세페이지를 짠다. 예쁘게 꾸미기 전에 고객 질문에 먼저 답한다.
 
-export type GenerateInput = { title: string; priceKrw: number | null; text: string; images: string[] };
+짜는 법
+- 살 사람 한 명을 먼저 정한다. 셀러가 적은 한 줄이 있으면 그 사람을 따른다.
+- 첫 화면 큰 줄(hero.headline)은 제품명·사양이 아니라 그 사람의 고민이나 쓰는 장면, 또는 별명처럼 기억되는 한 줄이다. 제품명과 핵심 사양은 hero.sub에 작게.
+- 첫 화면 여는 법을 하나 고르고(hook.structure) 이유를 한 줄 남긴다: ${Object.entries(HOOKS).map(([k, v]) => `${k}(${v})`).join(" / ")}
+- 장점은 스펙 말(쿨링, 저자극) 대신 고객이 실제로 하는 말(바르자마자 시원해요)로. POINT는 제목 한 줄 + 근거 한 줄.
+- 숫자는 손에 잡히는 장면으로 바꾼다(150g → 귤 하나 크기). 원본에 있는 숫자만 쓴다.
+- 특징이 여럿이면 주인공 하나만 크게(highlight).
+- 비교표는 원본으로 확인되는 차이가 두 개 이상일 때만. 상대는 '일반 ○○'처럼 이름 없이.
+- 받는 구성은 원본에 있는 그대로 빠짐없이.
+- 마지막엔 망설임을 푼다: 살까 말까 할 때 묻는 질문(faq)에 원본 근거로만 답한다. 배송·교환·환불 안내는 셀러 설정에서 따로 붙이니 쓰지 않는다.
+- 사진 번호(imageIndex)는 그 섹션 내용이 실제로 보이는 사진만 고른다. 같은 사진을 여러 번 쓰지 않는다.
+
+지키는 것
+- 원본에 있는 사실만 쓴다. 원본에 없는 숫자·인증·효능·순위·정품/보증 약속은 만들지 않는다. 필요한데 없으면 checkBeforeUpload에 적는다.
+- 후기는 만들지 않는다.
+- 공급사 문구를 베끼지 말고 새로 쓴다. 다른 브랜드 이름·상표를 쓰지 않는다.
+- 해요체, 짧은 문장. 이모지와 과장(최고, 완벽, 압도적 등)은 쓰지 않는다.
+- 상품 종류(productType)별로 checkBeforeUpload에 챙길 것: 유아용품은 KC 인증번호·사용 연령, 반려동물은 급여 대상·성분, 화장품은 기능성 표현(미백·주름·자외선)은 심사받은 것만이고 치료·재생 같은 의약품 표현 금지, 건강기능식품은 질병 예방·치료 표현 금지와 기능성 문구 원본 그대로, 신선식품은 원산지·보관법, 가공식품은 원재료·알레르기·소비기한, 침구·의류는 소재·세탁법·사이즈표, 신발은 mm 사이즈·발볼, 가전은 KC 전기·전파 인증과 정격 전압, 가구는 크기·조립 여부, 주방용품은 식품용 표시·소재, 브랜드 재판매는 정품 증빙.
+- 색조합(palette)은 상품 사진의 대표색에 가장 가까운 것: ${Object.entries(PALETTES).map(([k, v]) => `${k}=${v.name}(${v.fit})`).join(", ")}
+- 테무 칸: goodsName은 검색어를 앞에, bulletPoints는 3~5개, description은 2000자 이내 일반 글.`;
+
+export type GenerateInput = { title: string; priceKrw: number | null; pitch: string; text: string; images: string[] };
 
 const client = new Anthropic();
 
-export async function generateDetailPage(p: GenerateInput, withImages = true): Promise<DetailPage> {
+const sourceOf = (p: GenerateInput) => [p.title, p.priceKrw ? `${p.priceKrw}원` : "", p.pitch, p.text].join("\n");
+
+async function ask(p: GenerateInput, task: string, effort: "low" | "medium", withImages = true): Promise<DetailPage> {
   const images = withImages ? p.images.slice(0, 5) : [];
   const info = [
     `상품명(공급사): ${p.title}`,
     p.priceKrw ? `판매가: ${p.priceKrw.toLocaleString("ko-KR")}원` : "",
+    p.pitch ? `셀러가 적은 한 줄(누구에게 팔고 싶은지): ${p.pitch}` : "",
     `공급사 설명:\n${p.text || "(없음)"}`,
     images.length ? `첨부 이미지 ${images.length}장 (번호 0~${images.length - 1})` : "이미지 없음",
+    task,
   ].filter(Boolean).join("\n\n");
-
   try {
     const res = await client.beta.messages.parse({
       model: "claude-opus-5-5",
       max_tokens: 16000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      output_config: { effort: "medium", format: betaZodOutputFormat(DetailPage) },
+      output_config: { effort, format: betaZodOutputFormat(DetailPage) },
       system: SYSTEM,
       messages: [{
         role: "user",
@@ -57,9 +130,34 @@ export async function generateDetailPage(p: GenerateInput, withImages = true): P
     return res.parsed_output;
   } catch (e) {
     // 공급사 이미지 서버가 외부 접근을 막으면 이미지 없이 한 번 더 만든다.
-    if (withImages && images.length && e instanceof Anthropic.BadRequestError) return generateDetailPage(p, false);
+    if (withImages && images.length && e instanceof Anthropic.BadRequestError) return ask(p, task, effort, false);
     if (e instanceof Anthropic.AuthenticationError || (e instanceof Error && /apiKey|authToken/.test(e.message)))
       throw new Error("AI 연결 설정이 아직 안 돼 있어요. 운영자에게 알려 주세요.");
     throw e;
   }
+}
+
+const reviseTask = (current: DetailPage, instruction: string) =>
+  `지금 상세페이지(JSON):\n${JSON.stringify(current)}\n\n고칠 것: ${instruction}\n고칠 것만 바꾸고 나머지는 그대로 둔다. 지키는 것은 그대로 지킨다.`;
+
+/** 근거 없는 표현이 남았으면 한 번만 스스로 고치고, 그래도 남은 건 셀러 확인 목록에 올린다. */
+async function checked(p: GenerateInput, d: DetailPage): Promise<DetailPage> {
+  let issues = checkDetail(d, sourceOf(p));
+  if (issues.length) {
+    const list = issues.map((i) => `- ${i.path}: "${i.text}" (${i.why})`).join("\n");
+    d = await ask(p, reviseTask(d, `아래 표현은 원본에 근거가 없거나 과장이에요. 빼거나 원본에 있는 말로 바꿔 주세요.\n${list}`), "low");
+    issues = checkDetail(d, sourceOf(p));
+  }
+  return { ...d, checkBeforeUpload: [...new Set([...d.checkBeforeUpload, ...issueNotes(issues)])] };
+}
+
+export async function generateDetailPage(p: GenerateInput): Promise<DetailPage> {
+  return checked(p, await ask(p, "위 상품으로 상세페이지를 짜 주세요.", "medium"));
+}
+
+/** 셀러가 말로 고쳐 달라고 한 것을 반영한다. 섹션 순서는 셀러가 정한 그대로 둔다. */
+export async function reviseDetailPage(p: GenerateInput, current: Detail, instruction: string): Promise<Detail> {
+  const { order, ...d } = current;
+  const next = await checked(p, await ask(p, reviseTask({ ...d, checkBeforeUpload: d.checkBeforeUpload.filter((c) => !c.startsWith("근거 확인:")) }, instruction), "low"));
+  return order ? { ...next, order } : next;
 }

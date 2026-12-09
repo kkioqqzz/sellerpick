@@ -25,6 +25,8 @@ export function ProductFields({ p, suppliers }: { p?: Product; suppliers: { id: 
       <textarea id="images" name="images" defaultValue={p?.images.join("\n")} />
       <label htmlFor="sourceText">공급사 상품 설명</label>
       <textarea id="sourceText" name="sourceText" defaultValue={p?.source_text} />
+      <label htmlFor="pitch">누구에게 팔고 싶어요? (안 적어도 돼요)</label>
+      <input id="pitch" name="pitch" defaultValue={p?.pitch} maxLength={200} placeholder="예: 퇴근하고 지친 30대 직장인, 선물용" />
     </>
   );
 }

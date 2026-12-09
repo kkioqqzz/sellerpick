@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
+    "html-to-image": "^1.11.13",
     "next": "^16.5.1",
     "nodemailer": "^10.6.5",
     "postgres": "^3.4.11",

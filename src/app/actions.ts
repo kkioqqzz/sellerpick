@@ -9,13 +9,14 @@ import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
 import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
 import { withSeller } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
-import type { DetailPage } from "@/lib/detail-page";
+import type { Detail } from "@/lib/detail-page";
+import { BLOCKS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
   approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
 } from "@/lib/orders";
 import {
-  createFromUrl, createManual, generateDetail, getProduct, updateProduct, uploadToTemu, type ProductFields,
+  changeDetail, createFromUrl, createManual, generateDetail, getProduct, reviseDetail, savePitch, updateProduct, uploadToTemu, type ProductFields,
 } from "@/lib/products";
 
 // 한국어로 쓴 오류(우리가 셀러에게 보여 주려고 만든 것)만 그대로 보여 주고, 나머지는 기록만 한다.
@@ -81,7 +82,7 @@ function productFields(f: FormData): ProductFields {
   const images = lines(f, "images").filter((u) => /^https?:\/\//.test(u)).slice(0, 20);
   return {
     title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images,
-    sourceText: str(f, "sourceText").slice(0, 5000), supplierId: str(f, "supplierId") || null,
+    sourceText: str(f, "sourceText").slice(0, 5000), pitch: str(f, "pitch").slice(0, 200), supplierId: str(f, "supplierId") || null,
   };
 }
 
@@ -95,11 +96,11 @@ export async function saveProductAction(id: string, f: FormData) {
   await attempt(`/products/${id}`, async () => {
     const p = await getProduct(s.id, id);
     if (!p) throw new Error("상품을 찾을 수 없어요");
-    let detail: DetailPage | null = null;
+    let detail: Detail | null = null;
     if (p.detail && f.has("goodsName")) {
       detail = {
         ...p.detail,
-        goodsName: str(f, "goodsName"), headline: str(f, "headline"),
+        goodsName: str(f, "goodsName").slice(0, 500),
         bulletPoints: lines(f, "bulletPoints").slice(0, 5), description: str(f, "description").slice(0, 2000),
       };
     }
@@ -108,13 +109,68 @@ export async function saveProductAction(id: string, f: FormData) {
   });
 }
 
-export async function generateAction(id: string) {
+export async function generateAction(id: string, f?: FormData) {
   const s = await requireSeller();
   await attempt(`/products/${id}`, async () => {
+    if (f?.has("pitch")) await savePitch(s.id, id, str(f, "pitch").slice(0, 200));
     await generateDetail(s.id, s.plan, id);
     revalidatePath("/", "layout");
     return `/products/${id}?generated=1`;
   });
+}
+
+export async function reviseAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/products/${id}`, async () => {
+    const ask = str(f, "instruction").slice(0, 500);
+    if (!ask) throw new Error("어떻게 고칠지 한 줄 적어 주세요");
+    await reviseDetail(s.id, id, ask);
+    return `/products/${id}?revised=1`;
+  });
+}
+
+/** 이동 없이 그 자리에서 다시 그린다(스크롤 유지). 실패하면 오류를 들고 같은 화면으로. */
+async function inPlace(path: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (e) {
+    redirect(`${path}?error=${encodeURIComponent(userMessage(e))}`);
+  }
+  revalidatePath(path);
+}
+
+export async function paletteAction(id: string, palette: string) {
+  const s = await requireSeller();
+  await inPlace(`/products/${id}`, async () => {
+    if (!Object.hasOwn(PALETTES, palette)) throw new Error("없는 색조합이에요");
+    await changeDetail(s.id, id, (d) => ({ ...d, palette: palette as Detail["palette"] }));
+  });
+}
+
+export async function blockAction(id: string, block: string, op: "up" | "down" | "hide" | "show", shown: BlockId[]) {
+  const s = await requireSeller();
+  await inPlace(`/products/${id}`, async () => {
+    if (!Object.hasOwn(BLOCKS, block)) throw new Error("없는 섹션이에요");
+    const seen = shown.filter((b) => Object.hasOwn(BLOCKS, b));
+    await changeDetail(s.id, id, (d) => ({ ...d, order: arrange(orderOf(d), block as BlockId, op, seen) }));
+  });
+}
+
+const EDITABLE = /^(?:hero|forWhom|points|scenes|highlight|compare|inBox|howto|spec|faq)\./;
+
+/** 미리보기에서 글자를 눌러 고친 것을 저장한다 (화면에서 바로 부름, 실패하면 이유를 돌려줌). */
+export async function editTextAction(id: string, path: string, value: string): Promise<string | null> {
+  const s = await requireSeller();
+  try {
+    if (!EDITABLE.test(path)) throw new Error("고칠 수 없는 자리예요");
+    const text = value.replace(/\n{2,}/g, "\n").trim().slice(0, 300);
+    if (!text) throw new Error("비워 둘 수는 없어요. 섹션을 숨기려면 숨기기를 눌러 주세요");
+    await changeDetail(s.id, id, (d) => setTextAt(d, path, text));
+    revalidatePath(`/products/${id}`);
+    return null;
+  } catch (e) {
+    return userMessage(e);
+  }
 }
 
 export async function uploadAction(id: string) {
