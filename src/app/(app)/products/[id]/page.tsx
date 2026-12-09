@@ -6,12 +6,14 @@ import { CREDIT_COST } from "@/lib/plans";
 import { generateAction, saveProductAction, uploadAction } from "../../../actions";
 import { Flash, StatusDot, won, type Search } from "@/components/ui";
 import { ProductFields } from "@/components/product-fields";
+import { listSuppliers } from "@/lib/suppliers";
 
 export default async function ProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Search }) {
   const { id } = await params;
   const s = await requireSeller();
   const p = /^[0-9a-f-]{36}$/i.test(id) ? await getProduct(s.id, id) : null;
   if (!p) notFound();
+  const suppliers = await listSuppliers(s.id);
   const d = p.detail;
   const margin = p.price_krw != null && p.cost_krw != null ? p.price_krw - p.cost_krw : null;
   const canUpload = d && (p.status === "generated" || p.status === "upload_failed");
@@ -48,7 +50,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           <div className="card">
             <h2>상품 정보</h2>
             {p.source_url && <p className="sub small">원본: <a href={p.source_url} target="_blank" rel="noreferrer">{new URL(p.source_url).hostname}</a></p>}
-            <ProductFields p={p} />
+            <ProductFields p={p} suppliers={suppliers} />
             <p className="sub small" style={{ marginTop: 12 }}>예상 마진 {won(margin)} (테무 수수료·택배비 빼기 전)</p>
             {p.images.length > 0 && <div className="imgs" style={{ marginTop: 12 }}>{p.images.slice(0, 10).map((u) => <img key={u} src={u} alt="" />)}</div>}
           </div>

@@ -3,19 +3,28 @@ import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
 import { balance } from "@/lib/credits";
 import { listProducts } from "@/lib/products";
-import { PLANS } from "@/lib/plans";
+import { PLANS, hasFeature } from "@/lib/plans";
+import { listOrders } from "@/lib/orders";
 import { won } from "@/components/ui";
 
 // 첫 화면은 세 가지만: 지금 할 일 하나, 상품 현황 한 줄, 크레딧·요금제 한 줄.
 export default async function Home() {
   const s = await requireSeller();
-  const [products, credits] = await Promise.all([listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id))]);
+  const [products, credits, orders] = await Promise.all([
+    listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), hasFeature(s.plan, "orderSync") ? listOrders(s.id) : [],
+  ]);
+  const newOrders = orders.filter((o) => o.status === "new").length;
+  const pushFailed = orders.filter((o) => o.po_status === "push_failed").length;
   const count = (st: string) => products.filter((p) => p.status === st).length;
   const failed = products.find((p) => p.status === "upload_failed");
   const ready = products.find((p) => p.status === "generated");
   const draft = products.find((p) => p.status === "draft");
 
-  const todo = failed
+  const todo = pushFailed
+    ? { text: `테무에 송장 등록이 안 된 주문이 ${pushFailed}건 있어요`, href: "/orders", cta: "확인하기" }
+    : newOrders
+    ? { text: `새 주문 ${newOrders}건이 발주를 기다려요`, href: "/orders", cta: "발주하기" }
+    : failed
     ? { text: `업로드에 실패한 상품이 있어요: ${failed.title}`, href: `/products/${failed.id}`, cta: "확인하기" }
     : ready
       ? { text: `상세페이지가 준비됐어요: ${ready.title}`, href: `/products/${ready.id}`, cta: "테무에 올리기" }

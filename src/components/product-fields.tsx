@@ -1,8 +1,18 @@
+import Link from "next/link";
 import type { Product } from "@/lib/products";
 
-export function ProductFields({ p }: { p?: Product }) {
+export function ProductFields({ p, suppliers }: { p?: Product; suppliers: { id: string; name: string }[] }) {
   return (
     <>
+      <label htmlFor="supplierId">공급사</label>
+      {suppliers.length ? (
+        <select id="supplierId" name="supplierId" defaultValue={p?.supplier_id ?? ""}>
+          <option value="">정하지 않음</option>
+          {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      ) : (
+        <p className="sub small">주문이 들어오면 발주할 곳이에요. <Link href="/suppliers">공급사를 먼저 추가</Link>해 주세요.</p>
+      )}
       <label htmlFor="title">상품명 (공급사 기준)</label>
       <input id="title" name="title" defaultValue={p?.title} required />
       <div className="grid2">

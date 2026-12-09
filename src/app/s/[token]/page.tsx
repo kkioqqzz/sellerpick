@@ -1,0 +1,58 @@
+import { notFound } from "next/navigation";
+import { supplierByToken } from "@/lib/suppliers";
+import { openPurchaseOrders } from "@/lib/orders";
+import { supplierTrackingAction } from "../../actions";
+import { Flash, type Search } from "@/components/ui";
+import { TrackingForm } from "@/components/tracking-form";
+
+export const metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
+
+// 공급사 전용 화면: 로그인 없이 링크 토큰으로만 열린다. 이 공급사에 온 발주만 보인다.
+export default async function SupplierLink({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Search }) {
+  const { token } = await params;
+  const sup = await supplierByToken(token);
+  if (!sup) notFound();
+  const open = await openPurchaseOrders(sup.seller_id, sup.id);
+  const waiting = open.filter((o) => o.status === "sent");
+  const entered = open.filter((o) => o.status !== "sent");
+
+  return (
+    <main className="main" style={{ margin: "0 auto", maxWidth: 760 }}>
+      <div className="head"><div>
+        <p className="brand" style={{ padding: 0 }}><img src="/logo.svg" alt="" /><span>셀러<b>픽</b></span></p>
+        <h1>{sup.name} 발주 목록</h1>
+        <p className="sub">상품을 보내신 뒤 택배사와 송장번호를 넣어 주세요. 넣으면 바로 셀러와 테무에 전달돼요.</p>
+      </div></div>
+      <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다." }} />
+
+      {waiting.length === 0 && <div className="card"><p>지금 보내실 발주가 없어요.</p></div>}
+      {waiting.length > 0 && (
+        <div className="panel">
+          {waiting.map((o) => (
+            <div key={o.id}>
+              <p className="title">{o.goods_name}{o.is_test && <span className="sub small"> · 테스트 주문</span>}</p>
+              <p className="small">{o.spec} × {o.quantity}개 · 주문번호 {o.temu_order_sn}</p>
+              <p className="small" style={{ margin: "6px 0 10px" }}>
+                <b>{o.recipient.name}</b> · {o.recipient.phone}<br />({o.recipient.postCode}) {o.recipient.address}
+              </p>
+              <TrackingForm action={supplierTrackingAction.bind(null, token, o.id)} />
+            </div>
+          ))}
+        </div>
+      )}
+      {entered.length > 0 && (
+        <>
+          <h2>송장 넣은 발주</h2>
+          <div className="panel">
+            {entered.map((o) => (
+              <div key={o.id} className="row">
+                <div className="grow"><p className="title">{o.goods_name}</p><p className="sub small">{o.temu_order_sn}</p></div>
+                <span className="dot green">{o.carrier} {o.tracking_number}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </main>
+  );
+}

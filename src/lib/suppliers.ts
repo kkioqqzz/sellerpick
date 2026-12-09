@@ -1,0 +1,55 @@
+import crypto from "node:crypto";
+import { sql, withSeller } from "./db";
+import { decrypt, encrypt, sha256 } from "./crypto";
+
+export type ConnectType = "api" | "email" | "link";
+export const CONNECT_TYPES: Record<ConnectType, string> = {
+  link: "공급사 전용 링크",
+  email: "이메일 발주서",
+  api: "API 연동 도매몰",
+};
+
+export type Supplier = {
+  id: string; name: string; connect_type: ConnectType; contact_email: string | null; memo: string;
+  link_token_enc: string | null; open_count: number; unpaid_krw: number;
+};
+
+const newToken = () => {
+  const token = crypto.randomBytes(24).toString("base64url");
+  return { token, hash: sha256(token), enc: encrypt(token) };
+};
+
+export const linkUrl = (s: Pick<Supplier, "link_token_enc">) =>
+  s.link_token_enc ? `${process.env.APP_URL ?? "http://localhost:3000"}/s/${decrypt(s.link_token_enc)}` : null;
+
+export const listSuppliers = (sellerId: string) =>
+  withSeller(sellerId, (tx) => tx<Supplier[]>`
+    select s.*,
+      count(po.id) filter (where po.status = 'sent')::int as open_count,
+      coalesce(sum(po.cost_krw) filter (where po.status in ('shipped', 'pushed', 'push_failed') and po.payout_id is null), 0)::int as unpaid_krw
+    from suppliers s left join purchase_orders po on po.supplier_id = s.id
+    group by s.id order by s.created_at`);
+
+export const getSupplier = async (sellerId: string, id: string) =>
+  (await listSuppliers(sellerId)).find((s) => s.id === id) ?? null;
+
+export async function createSupplier(sellerId: string, f: { name: string; connectType: ConnectType; email: string | null; memo: string }) {
+  if (f.connectType === "email" && !f.email) throw new Error("이메일 발주서 공급사는 이메일 주소가 필요해요");
+  const t = newToken();
+  return withSeller(sellerId, async (tx) => (await tx`
+    insert into suppliers (seller_id, name, connect_type, contact_email, memo, link_token_hash, link_token_enc)
+    values (${sellerId}, ${f.name}, ${f.connectType}, ${f.email}, ${f.memo}, ${t.hash}, ${t.enc}) returning id`)[0].id as string);
+}
+
+export async function rotateLink(sellerId: string, id: string) {
+  const t = newToken();
+  await withSeller(sellerId, (tx) => tx`update suppliers set link_token_hash = ${t.hash}, link_token_enc = ${t.enc} where id = ${id}`);
+}
+
+/** 공급사 전용 링크의 토큰으로 공급사를 찾는다. 셀러 로그인이 없는 경로라 앱 권한 밖에서 토큰 하나로만 찾는다. */
+export async function supplierByToken(token: string) {
+  if (!/^[\w-]{20,64}$/.test(token)) return null;
+  const [s] = await sql<{ id: string; seller_id: string; name: string }[]>`
+    select id, seller_id, name from suppliers where link_token_hash = ${sha256(token)}`;
+  return s ?? null;
+}
