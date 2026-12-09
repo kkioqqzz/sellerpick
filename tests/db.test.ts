@@ -1,16 +1,19 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, set() {}, delete() {} }) }));
-vi.mock("@/lib/detail-page", () => ({
-  generateDetailPage: vi.fn(async () => ({
-    goodsName: "텀블러", headline: "h", bulletPoints: ["a"], description: "d", sections: [], searchKeywords: [], checkBeforeUpload: [],
-  })),
-}));
+vi.mock("@/lib/detail-page", async () => {
+  const { detail } = (await import("./fixtures/yuja-detail.json")).default;
+  return {
+    generateDetailPage: vi.fn(async () => structuredClone(detail)),
+    reviseDetailPage: vi.fn(async (_p: unknown, cur: object, ask: string) => ({ ...cur, hook: { structure: "내 답 먼저", why: ask } })),
+  };
+});
 
 const { sql, withSeller } = await import("@/lib/db");
 const { signUp } = await import("@/lib/auth");
 const { balance } = await import("@/lib/credits");
-const { createManual, generateDetail, getProduct, listProducts, uploadToTemu } = await import("@/lib/products");
+const { MAX_REVISIONS, changeDetail, createManual, generateDetail, getProduct, listProducts, reviseDetail, uploadToTemu } = await import("@/lib/products");
+const { arrange, orderOf, setTextAt } = await import("@/lib/detail-design");
 const { generateDetailPage } = await import("@/lib/detail-page");
 
 const fields = { title: "텀블러", priceKrw: 12900, costKrw: 7000, stock: 5, images: ["https://a/1.jpg", "https://a/2.jpg", "https://a/3.jpg"], sourceText: "" };
@@ -56,6 +59,38 @@ describe("크레딧과 상세페이지", () => {
     await generateDetail(s, "free", pid);
     await expect(generateDetail(s, "free", pid)).rejects.toThrow(/크레딧이 부족/);
     expect(await bal()).toBe(0);
+  });
+});
+
+describe("상세페이지 고치기", () => {
+  it("말로 고치기는 크레딧을 안 쓰고 상품당 한도까지, 글자·섹션 고치기는 그 자리만 바꾼다", async () => {
+    const s = await signUp("e@test.kr", "pw-eeee", "E");
+    const pid = await createManual(s, { ...fields, pitch: "선물용" });
+    await expect(reviseDetail(s, pid, "더 짧게")).rejects.toThrow(/더 고칠 수 없어요/); // 만들기 전
+    await generateDetail(s, "free", pid);
+    const bal = () => withSeller(s, (tx) => balance(tx, s));
+    expect(await bal()).toBe(2);
+
+    await reviseDetail(s, pid, "첫 줄을 선물하는 사람 입장으로");
+    let p = (await getProduct(s, pid))!;
+    expect(p.detail!.hook.why).toBe("첫 줄을 선물하는 사람 입장으로");
+    expect(p.revisions).toBe(1);
+    expect(p.pitch).toBe("선물용");
+    expect(await bal()).toBe(2);
+
+    await changeDetail(s, pid, (d) => setTextAt(d, "points.1.title", "꿀을 더했어요"));
+    await changeDetail(s, pid, (d) => ({ ...d, order: arrange(orderOf(d), "faq", "hide") }));
+    p = (await getProduct(s, pid))!;
+    expect(p.detail!.points[1].title).toBe("꿀을 더했어요");
+    expect(p.detail!.order).not.toContain("faq");
+
+    await withSeller(s, (tx) => tx`update products set revisions = ${MAX_REVISIONS} where id = ${pid}`);
+    await expect(reviseDetail(s, pid, "한 번 더")).rejects.toThrow(/상품당 20번/);
+    expect((await getProduct(s, pid))!.revisions).toBe(MAX_REVISIONS);
+
+    // 다시 만들면 고친 횟수도 새로 시작
+    await generateDetail(s, "free", pid);
+    expect((await getProduct(s, pid))!.revisions).toBe(0);
   });
 });
 

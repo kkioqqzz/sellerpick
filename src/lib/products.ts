@@ -1,16 +1,16 @@
 import { sql, withSeller, type Tx } from "./db";
 import { decrypt } from "./crypto";
 import { grant, spend } from "./credits";
-import { generateDetailPage, type DetailPage } from "./detail-page";
+import { generateDetailPage, reviseDetailPage, type Detail } from "./detail-page";
 import { importFromUrl } from "./import-product";
 import { CREDIT_COST, hasFeature, type PlanId } from "./plans";
 import { appCreds, uploadListing } from "./temu";
 
 export type Product = {
   id: string; supplier_id: string | null; title: string; source_url: string | null; price_krw: number | null; cost_krw: number | null;
-  stock: number; images: string[]; source_text: string; detail: DetailPage | null;
+  stock: number; images: string[]; source_text: string; pitch: string; detail: Detail | null; revisions: number;
   status: "draft" | "generated" | "uploading" | "uploaded" | "upload_failed";
-  temu_goods_id: string | null; temu_error: string | null; created_at: Date;
+  temu_goods_id: string | null; temu_error: string | null; created_at: Date; updated_at: Date;
 };
 
 export const listProducts = (sellerId: string) =>
@@ -32,7 +32,7 @@ export async function createFromUrl(sellerId: string, url: string): Promise<stri
 
 export type ProductFields = {
   title: string; priceKrw: number | null; costKrw: number | null; stock: number; images: string[]; sourceText: string;
-  supplierId?: string | null;
+  pitch?: string; supplierId?: string | null;
 };
 
 // 공급사 id 는 RLS 안에서 다시 조회해서, 다른 셀러의 공급사를 붙이지 못하게 한다.
@@ -41,20 +41,24 @@ const ownSupplier = (tx: Tx, id: string | null | undefined) => tx`(select id fro
 export async function createManual(sellerId: string, f: ProductFields): Promise<string> {
   return withSeller(sellerId, async (tx) => {
     const [p] = await tx`
-      insert into products (seller_id, title, price_krw, cost_krw, stock, images, source_text, supplier_id)
-      values (${sellerId}, ${f.title}, ${f.priceKrw}, ${f.costKrw}, ${f.stock}, ${tx.json(f.images)}, ${f.sourceText}, ${ownSupplier(tx, f.supplierId)})
+      insert into products (seller_id, title, price_krw, cost_krw, stock, images, source_text, pitch, supplier_id)
+      values (${sellerId}, ${f.title}, ${f.priceKrw}, ${f.costKrw}, ${f.stock}, ${tx.json(f.images)}, ${f.sourceText}, ${f.pitch ?? ""},
+        ${ownSupplier(tx, f.supplierId)})
       returning id`;
     return p.id;
   });
 }
 
-export async function updateProduct(sellerId: string, id: string, f: ProductFields, detail?: DetailPage | null) {
+export async function updateProduct(sellerId: string, id: string, f: ProductFields, detail?: Detail | null) {
   await withSeller(sellerId, (tx) => tx`
     update products set title = ${f.title}, price_krw = ${f.priceKrw}, cost_krw = ${f.costKrw}, stock = ${f.stock},
-      images = ${tx.json(f.images)}, source_text = ${f.sourceText}, supplier_id = ${ownSupplier(tx, f.supplierId)},
+      images = ${tx.json(f.images)}, source_text = ${f.sourceText}, pitch = ${f.pitch ?? ""}, supplier_id = ${ownSupplier(tx, f.supplierId)},
       detail = coalesce(${detail ? tx.json(detail) : null}::jsonb, detail), updated_at = now()
     where id = ${id} and status <> 'uploading'`);
 }
+
+export const savePitch = (sellerId: string, id: string, pitch: string) =>
+  withSeller(sellerId, (tx) => tx`update products set pitch = ${pitch} where id = ${id}`);
 
 /** 크레딧을 먼저 차감하고 생성한다. 생성이 실패하면 크레딧을 돌려준다. */
 export async function generateDetail(sellerId: string, plan: PlanId, id: string) {
@@ -66,15 +70,47 @@ export async function generateDetail(sellerId: string, plan: PlanId, id: string)
     return row;
   });
   try {
-    const detail = await generateDetailPage({ title: p.title, priceKrw: p.price_krw, text: p.source_text, images: p.images });
+    const detail = await generateDetailPage(input(p));
     await withSeller(sellerId, (tx) => tx`
-      update products set detail = ${tx.json(detail)},
+      update products set detail = ${tx.json(detail)}, revisions = 0,
         status = case when status in ('draft', 'upload_failed') then 'generated' else status end, updated_at = now()
       where id = ${id}`);
   } catch (e) {
     await withSeller(sellerId, (tx) => grant(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성 실패 환불", id));
     throw e;
   }
+}
+
+const input = (p: Product) => ({ title: p.title, priceKrw: p.price_krw, pitch: p.pitch, text: p.source_text, images: p.images });
+
+// shortcut: 말로 고치기는 크레딧 없이 상품당 20번까지. AI 비용이 커지면 크레딧을 받거나 한도를 줄인다.
+export const MAX_REVISIONS = 20;
+
+/** 셀러가 말로 고쳐 달라고 한 것을 반영한다. 크레딧은 쓰지 않는다. */
+export async function reviseDetail(sellerId: string, id: string, instruction: string) {
+  const p = await withSeller(sellerId, async (tx) => {
+    const [row] = await tx<Product[]>`
+      update products set revisions = revisions + 1
+      where id = ${id} and detail is not null and revisions < ${MAX_REVISIONS} and status <> 'uploading' returning *`;
+    return row;
+  });
+  if (!p) throw new Error(`이 상품은 더 고칠 수 없어요 (말로 고치기는 상품당 ${MAX_REVISIONS}번, 다시 만들면 새로 시작해요)`);
+  try {
+    const detail = await reviseDetailPage(input(p), p.detail!, instruction);
+    await withSeller(sellerId, (tx) => tx`update products set detail = ${tx.json(detail)}, updated_at = now() where id = ${id}`);
+  } catch (e) {
+    await withSeller(sellerId, (tx) => tx`update products set revisions = revisions - 1 where id = ${id}`);
+    throw e;
+  }
+}
+
+/** 색조합·섹션 순서·글자 고치기처럼 AI 없이 상세페이지를 바꾼다. */
+export async function changeDetail(sellerId: string, id: string, fn: (d: Detail) => Detail) {
+  await withSeller(sellerId, async (tx) => {
+    const [row] = await tx<Product[]>`select detail from products where id = ${id} and status <> 'uploading' for update`;
+    if (!row?.detail) throw new Error("상세페이지를 먼저 만들어 주세요");
+    await tx`update products set detail = ${tx.json(fn(row.detail))}, updated_at = now() where id = ${id}`;
+  });
 }
 
 /** 테무 등록. 'uploading'으로 먼저 바꿔서 같은 상품이 동시에 두 번 올라가지 않게 한다. */
