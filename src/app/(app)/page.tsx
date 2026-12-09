@@ -8,10 +8,11 @@ import { listOrders } from "@/lib/orders";
 import { getAutomation } from "@/lib/automation";
 import { unreadHandoffs } from "@/lib/cs";
 import { won } from "@/components/ui";
+import { I } from "@/components/icons";
 
 const time = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
-// 첫 화면은 세 가지만: 지금 할 일 하나, 상품 현황 한 줄, 자동화 상태 한 줄, 크레딧·요금제 한 줄.
+// 첫 화면은 판 하나에 세 가지만: 지금 할 일 하나(나머지는 접어 둠), 테무 상품 현황, 자동화 상태 한 줄.
 export default async function Home() {
   const s = await requireSeller();
   const [products, credits, orders, handoffs, auto, [conn]] = await Promise.all([
@@ -27,52 +28,72 @@ export default async function Home() {
   const ready = products.find((p) => p.status === "generated");
   const draft = products.find((p) => p.status === "draft");
 
-  const todo = handoffs
-    ? { text: `고객 상담 ${handoffs}건이 셀러님 답을 기다려요`, href: "/cs", cta: "답하기" }
-    : pushFailed
-    ? { text: `테무에 송장 등록이 안 된 주문이 ${pushFailed}건 있어요`, href: "/orders", cta: "확인하기" }
-    : newOrders
-    ? { text: `새 주문 ${newOrders}건이 발주를 기다려요`, href: "/orders", cta: "발주하기" }
-    : payHolds.length
-    ? { text: `자동 지급이 보류된 발주가 ${payHolds.length}건 있어요 (${payHolds[0].pay_hold_reason})`, href: payHolds[0].supplier_id ? `/suppliers/${payHolds[0].supplier_id}` : "/orders", cta: "확인하기" }
-    : failed
-    ? { text: `업로드에 실패한 상품이 있어요: ${failed.title}`, href: `/products/${failed.id}`, cta: "확인하기" }
-    : ready
-      ? { text: `상세페이지가 준비됐어요: ${ready.title}`, href: `/products/${ready.id}`, cta: "테무에 올리기" }
-      : draft
-        ? { text: `상세페이지를 만들 상품이 있어요: ${draft.title}`, href: `/products/${draft.id}`, cta: "상세페이지 만들기" }
-        : { text: "공급사 상품 링크를 넣으면 상세페이지를 만들어 드려요", href: "/products", cta: "상품 가져오기" };
+  type Todo = { title: string; sub: string; href: string; cta: string };
+  const todos: Todo[] = [
+    handoffs && { title: "고객 상담 답하기", sub: `${handoffs}건이 셀러님 답을 기다려요`, href: "/cs", cta: "답하기" },
+    pushFailed && { title: "송장 다시 등록", sub: `테무에 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인하기" },
+    newOrders && { title: "새 주문 발주", sub: `${newOrders}건이 승인을 기다려요`, href: "/orders", cta: "발주하기" },
+    payHolds.length && { title: "보류된 지급 확인", sub: `${payHolds.length}건 · ${payHolds[0].pay_hold_reason}`,
+      href: payHolds[0].supplier_id ? `/suppliers/${payHolds[0].supplier_id}` : "/orders", cta: "확인하기" },
+    failed && { title: "업로드 실패 확인", sub: failed.title, href: `/products/${failed.id}`, cta: "확인하기" },
+    ready && { title: "테무에 올리기", sub: `상세페이지 준비됨 · ${ready.title}`, href: `/products/${ready.id}`, cta: "올리기" },
+    draft && { title: "상세페이지 만들기", sub: draft.title, href: `/products/${draft.id}`, cta: "만들기" },
+  ].filter((x): x is Todo => !!x);
+  const [next, ...rest] = todos;
+  const syncBad = !!conn?.last_sync_error;
+  const live = conn && !conn.test_mode;
 
   return (
     <>
-      <div className="head"><div><h1>안녕하세요, {s.name}님</h1><p className="sub">오늘 할 일부터 보여 드릴게요</p></div></div>
-      <div className="panel">
-        <div className="row">
-          <div className="grow"><p className="sub small">지금 할 일</p><p className="title">{todo.text}</p></div>
-          <Link className="btn primary" href={todo.href}>{todo.cta}</Link>
+      <div className="top">
+        <img src="/logo.svg" alt="" width={40} height={32} />
+        <div style={{ flex: 1 }}>
+          <h1>{s.name}</h1>
+          <span className={`dot ${live ? "green" : ""}`}>{live ? "테무 연결됨" : "테스트 모드"}</span>
         </div>
-        <div className="row" style={{ gap: 24, flexWrap: "wrap" }}>
-          <span className="sub small">상품 {products.length}개</span>
-          <span className="dot">상세페이지 전 {count("draft")}</span>
-          <span className="dot blue">업로드 대기 {count("generated")}</span>
-          <span className="dot green">테무 등록됨 {count("uploaded")}</span>
-          {count("upload_failed") > 0 && <span className="dot red">실패 {count("upload_failed")}</span>}
+        <Link className="ib" href="/more" aria-label="더보기"><I name="gear" /></Link>
+      </div>
+
+      <div className="dash">
+        <div className="next">
+          <p className="nlbl">지금 할 일{todos.length > 0 && <b>{todos.length}개</b>}</p>
+          <div className="ntask">
+            <div>
+              <h2>{next?.title ?? "상품 가져오기"}</h2>
+              <p>{next?.sub ?? "공급사 상품 링크를 넣으면 상세페이지를 만들어 드려요"}</p>
+            </div>
+            <Link className="btn primary block" href={next?.href ?? "/products"}>{next?.cta ?? "가져오기"}</Link>
+          </div>
+          {rest.length > 0 && (
+            <details>
+              <summary>남은 할 일 {rest.length}개<I name="chev" className="chev" /></summary>
+              {rest.map((x) => (
+                <Link key={x.title} className="trow" href={x.href}>
+                  <span className="t"><b>{x.title}</b><small>{x.sub}</small></span><span className="go">{x.cta}</span>
+                </Link>
+              ))}
+            </details>
+          )}
         </div>
-        {hasFeature(s.plan, "orderSync") && (
-          <Link className="row" href="/settings" style={{ gap: 24, flexWrap: "wrap" }}>
-            <span className="sub small">자동화</span>
-            {conn?.last_sync_error
-              ? <span className="dot red">주문 수집 실패: {conn.last_sync_error}</span>
-              : <span className={`dot ${conn && !conn.test_mode ? "green" : ""}`}>
-                  {!conn || conn.test_mode ? "테스트 모드" : conn.last_sync_at ? `주문 수집 ${time(conn.last_sync_at)}` : "주문 수집 전"}
-                </span>}
-            <span className={`dot ${auto.auto_order ? "green" : ""}`}>자동 발주 {auto.auto_order ? "켜짐" : "꺼짐"}</span>
-            <span className={`dot ${auto.auto_pay ? "green" : ""}`}>자동 지급 {auto.auto_pay ? "켜짐" : "꺼짐"}</span>
-          </Link>
-        )}
-        <Link className="row" href="/credits">
-          <span className="grow">크레딧 <b>{credits}</b> · {PLANS[s.plan].name} 요금제 ({won(PLANS[s.plan].priceKrw)}/월)</span>
-          <span className="sub">›</span>
+
+        <div className="blk">
+          <Link className="bhead" href="/products"><span>테무에 올린 상품</span><I name="chev" className="chev" /></Link>
+          <p className="big" style={{ marginTop: 8 }}>{count("uploaded")}개</p>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 8 }}>
+            <span className="dot">상세페이지 전 {count("draft")}</span>
+            <span className="dot blue">업로드 대기 {count("generated")}</span>
+            {count("upload_failed") > 0 && <span className="dot red">실패 {count("upload_failed")}</span>}
+          </div>
+        </div>
+
+        <Link className="sline" href={hasFeature(s.plan, "orderSync") ? "/automation" : "/credits"}>
+          <span className="t">
+            <b>{syncBad ? "테무 주문 수집이 멈췄어요" : hasFeature(s.plan, "orderSync") ? `자동 발주 ${auto.auto_order ? "켜짐" : "꺼짐"} · 자동 지급 ${auto.auto_pay ? "켜짐" : "꺼짐"}` : `${PLANS[s.plan].name} 요금제`}</b>
+            <small>
+              {syncBad ? `${conn.last_sync_error} · ` : live && conn.last_sync_at ? `주문 수집 ${time(conn.last_sync_at)} · ` : ""}크레딧 {credits} · {PLANS[s.plan].name} {won(PLANS[s.plan].priceKrw)}/월
+            </small>
+          </span>
+          {syncBad ? <span className="dot red">확인 필요</span> : <span className="dot green">정상</span>}
         </Link>
       </div>
     </>

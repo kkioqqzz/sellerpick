@@ -17,7 +17,7 @@ export default async function SupplierLink({ params, searchParams }: { params: P
   const entered = open.filter((o) => o.status !== "sent");
 
   return (
-    <main className="main" style={{ margin: "0 auto", maxWidth: 760 }}>
+    <div className="app"><main className="screen noTab">
       <div className="head"><div>
         <p className="brand" style={{ padding: 0 }}><img src="/logo.svg" alt="" /><span>셀러<b>픽</b></span></p>
         <h1>{sup.name} 발주 목록</h1>
@@ -26,10 +26,10 @@ export default async function SupplierLink({ params, searchParams }: { params: P
       <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다." }} />
 
       {canceled.length > 0 && (
-        <div className="alert" role="alert">
+        <div className="alert" role="alert"><div>
           <b>취소된 주문이에요. 보내지 마세요.</b>
           {canceled.map((c) => <div key={c.id} className="small">{c.goods_name} {c.spec} × {c.quantity} · {c.temu_order_sn}</div>)}
-        </div>
+        </div></div>
       )}
       {waiting.length === 0 && <div className="card"><p>지금 보내실 발주가 없어요.</p></div>}
       {waiting.length > 0 && (
@@ -59,6 +59,6 @@ export default async function SupplierLink({ params, searchParams }: { params: P
           </div>
         </>
       )}
-    </main>
+    </main></div>
   );
 }
