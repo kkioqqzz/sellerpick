@@ -151,3 +151,17 @@ export async function confirmShipment(c: TemuCreds, o: {
     }],
   });
 }
+
+// shortcut: parentOrderStatus 3 = 취소(Canceled)로 가정. 실제 계정으로 확인 필요.
+export const TEMU_CANCELED = 3;
+
+/** 부모 주문번호별 현재 상태. */
+export async function fetchOrderStatuses(c: TemuCreds, parentOrderSns: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (let i = 0; i < parentOrderSns.length; i += 50) {
+    const batch = parentOrderSns.slice(i, i + 50);
+    const r = await temuCall<{ pageItems: any[] }>(c, "bg.order.list.v2.get", { pageNumber: 1, pageSize: 100, parentOrderSnList: batch });
+    for (const item of r.pageItems ?? []) out.set(item.parentOrderMap.parentOrderSn, item.parentOrderMap.parentOrderStatus);
+  }
+  return out;
+}

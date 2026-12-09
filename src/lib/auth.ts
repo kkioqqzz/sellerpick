@@ -21,11 +21,30 @@ export async function signUp(email: string, password: string, name: string): Pro
   return s.id;
 }
 
-// shortcut: 로그인 시도 횟수 제한 없음. 공개 배포 전에 IP·이메일별 제한 추가.
-export async function logIn(email: string, password: string): Promise<string | null> {
-  const [s] = await sql`select id, password_hash from sellers where email = ${email.toLowerCase()}`;
-  if (!s || !(await verifyPassword(password, s.password_hash))) return null;
+// 15분 안에 같은 이메일 5번, 같은 IP 30번 틀리면 잠시 막는다.
+export async function logIn(email: string, password: string, ip = "unknown"): Promise<string | null> {
+  email = email.toLowerCase();
+  const [f] = await sql`
+    select count(*) filter (where email = ${email})::int as by_email, count(*) filter (where ip = ${ip})::int as by_ip
+    from login_failures where at > now() - interval '15 minutes' and (email = ${email} or ip = ${ip})`;
+  if (f.by_email >= 5 || f.by_ip >= 30) throw new Error("로그인 시도가 너무 많아요. 15분 뒤에 다시 해 주세요");
+  const [s] = await sql`select id, password_hash from sellers where email = ${email}`;
+  if (!s || !(await verifyPassword(password, s.password_hash))) {
+    await sql`insert into login_failures (email, ip) values (${email}, ${ip})`;
+    await sql`delete from login_failures where at < now() - interval '1 day'`;
+    return null;
+  }
+  await sql`delete from login_failures where email = ${email}`;
   return s.id;
+}
+
+export const isAdmin = (email: string) =>
+  (process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean).includes(email.toLowerCase());
+
+export async function requireAdmin(): Promise<Seller> {
+  const s = await requireSeller();
+  if (!isAdmin(s.email)) redirect("/");
+  return s;
 }
 
 export async function startSession(sellerId: string) {
