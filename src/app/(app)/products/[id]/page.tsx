@@ -3,8 +3,8 @@ import { requireSeller } from "@/lib/auth";
 import { getCsSettings } from "@/lib/cs";
 import { MAX_REVISIONS, getProduct } from "@/lib/products";
 import { CREDIT_COST } from "@/lib/plans";
-import { BLOCKS, BLOCK_IDS, PALETTES, PALETTE_IDS, orderOf } from "@/lib/detail-design";
-import { blockAction, generateAction, paletteAction, reviseAction, saveProductAction, uploadAction } from "../../../actions";
+import { BLOCKS, BLOCK_IDS, FONTS, FONT_IDS, PALETTES, PALETTE_IDS, orderOf } from "@/lib/detail-design";
+import { blockAction, fontAction, generateAction, paletteAction, reviseAction, saveProductAction, uploadAction } from "../../../actions";
 import { Flash, StatusDot, Top, won, type Search } from "@/components/ui";
 import { I } from "@/components/icons";
 import { ProductFields } from "@/components/product-fields";
@@ -86,6 +86,14 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 <button key={k} formAction={paletteAction.bind(null, p.id, k)} aria-pressed={k === d.palette}
                   title={`${PALETTES[k].name} (${PALETTES[k].fit})`} aria-label={PALETTES[k].name}
                   style={{ background: `linear-gradient(135deg, ${PALETTES[k].bg} 50%, ${PALETTES[k].main} 50%)` }} />
+              ))}
+            </form>
+            <label>제목 글꼴 · {FONTS[d.font ?? "basic"].name}</label>
+            <form className="swatches fonts">
+              {FONT_IDS.map((k) => (
+                <button key={k} formAction={fontAction.bind(null, p.id, k)} aria-pressed={k === (d.font ?? "basic")}
+                  title={`${FONTS[k].name} (${FONTS[k].fit})`} aria-label={FONTS[k].name}
+                  style={{ fontFamily: FONTS[k].family, fontWeight: FONTS[k].weight }}>가</button>
               ))}
             </form>
             {hidden.length > 0 && (

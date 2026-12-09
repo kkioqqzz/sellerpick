@@ -10,7 +10,7 @@ import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } 
 import { withSeller } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import type { Detail } from "@/lib/detail-page";
-import { BLOCKS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
+import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
   approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
@@ -144,6 +144,14 @@ export async function paletteAction(id: string, palette: string) {
   await inPlace(`/products/${id}`, async () => {
     if (!Object.hasOwn(PALETTES, palette)) throw new Error("없는 색조합이에요");
     await changeDetail(s.id, id, (d) => ({ ...d, palette: palette as Detail["palette"] }));
+  });
+}
+
+export async function fontAction(id: string, font: string) {
+  const s = await requireSeller();
+  await inPlace(`/products/${id}`, async () => {
+    if (!Object.hasOwn(FONTS, font)) throw new Error("없는 글꼴이에요");
+    await changeDetail(s.id, id, (d) => ({ ...d, font: font as Detail["font"] }));
   });
 }
 

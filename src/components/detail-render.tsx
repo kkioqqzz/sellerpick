@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { Detail } from "@/lib/detail-page";
-import { paletteVars, shownBlocks, type BlockId } from "@/lib/detail-design";
+import { fontVars, paletteVars, shownBlocks, type BlockId } from "@/lib/detail-design";
 
 export type Notice = { shipping: string; returns: string } | null;
 
@@ -143,7 +143,7 @@ export function DetailRender({ d, images, notice, tools }: {
   };
 
   return (
-    <div className="dp" style={paletteVars(d.palette) as CSSProperties}>
+    <div className="dp" style={{ ...paletteVars(d.palette), ...fontVars(d.font) } as CSSProperties}>
       {shown.map((b, i) => (
         <div className="dp-block" id={`b-${b}`} key={b}>
           {tools?.(b, i, shown)}

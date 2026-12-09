@@ -1,7 +1,8 @@
+import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import sample from "./fixtures/yuja-detail.json";
 import { checkDetail, issueNotes } from "@/lib/detail-check";
-import { BLOCK_IDS, PALETTE_IDS, arrange, contrast, onColor, paletteVars, setTextAt, shownBlocks } from "@/lib/detail-design";
+import { BLOCK_IDS, FONTS, PALETTE_IDS, arrange, contrast, fontVars, onColor, paletteVars, setTextAt, shownBlocks } from "@/lib/detail-design";
 import type { Detail } from "@/lib/detail-page";
 
 const d = sample.detail as Detail;
@@ -63,5 +64,21 @@ describe("색조합", () => {
     }
     expect(onColor("#FFD74C")).toBe("#111111");
     expect(onColor("#1F3B70")).toBe("#FFFFFF");
+  });
+});
+
+describe("제목 글꼴", () => {
+  it("글꼴이 없던 예전 상세페이지는 기본 글꼴로 그린다", () => {
+    expect(fontVars(undefined)["--head"]).toContain("Pretendard");
+    expect(fontVars("round")["--head"]).toContain('"Jua"');
+    expect(fontVars("round")["--head-w"]).toBe("400");
+  });
+  it("고를 수 있는 글꼴은 모두 앱에서 불러온다", () => {
+    const layout = fs.readFileSync("src/app/layout.tsx", "utf8");
+    for (const [id, f] of Object.entries(FONTS)) {
+      if (id === "basic") continue;
+      const pkg = f.family.replaceAll('"', "").toLowerCase().replaceAll(" ", "-");
+      expect(layout, id).toContain(`@fontsource/${pkg}/${f.weight}.css`);
+    }
   });
 });

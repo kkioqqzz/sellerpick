@@ -18,6 +18,25 @@ export const PALETTES = {
 export type PaletteId = keyof typeof PALETTES;
 export const PALETTE_IDS = Object.keys(PALETTES) as [PaletteId, ...PaletteId[]];
 
+// 제목 글꼴: 큰 글자(첫 줄·소제목·큰 숫자)만 상품 주제에 맞춰 바꾸고, 본문은 읽기 쉬운 Pretendard 그대로 둔다.
+// 글꼴 파일은 layout.tsx에서 @fontsource로 불러온다(우리 서버에서 나가야 이미지로 받을 때도 그대로 박힌다).
+export const FONTS = {
+  basic: { name: "프리텐다드", fit: "가전·생활용품·그 밖의 상품", family: '"Pretendard Variable", Pretendard', weight: 800 },
+  bold: { name: "검은고딕", fit: "특가·공구·스포츠", family: '"Black Han Sans"', weight: 400 },
+  round: { name: "주아", fit: "과일·간식·유아·반려동물", family: '"Jua"', weight: 400 },
+  neat: { name: "도현", fit: "가공식품·주방용품", family: '"Do Hyeon"', weight: 400 },
+  warm: { name: "고운바탕", fit: "농산물·전통 식품·차", family: '"Gowun Batang"', weight: 700 },
+  classic: { name: "나눔명조", fit: "화장품·패션·고급 선물", family: '"Nanum Myeongjo"', weight: 800 },
+} as const;
+export type FontId = keyof typeof FONTS;
+export const FONT_IDS = Object.keys(FONTS) as [FontId, ...FontId[]];
+
+/** 제목 글꼴 CSS 변수. 예전에 만든 상세페이지처럼 글꼴이 없으면 기본(프리텐다드). */
+export function fontVars(id: FontId | undefined): Record<string, string> {
+  const f = (id && FONTS[id]) || FONTS.basic;
+  return { "--head": `${f.family}, "Pretendard Variable", sans-serif`, "--head-w": String(f.weight) };
+}
+
 // 고객이 궁금해하는 순서: 내 얘기인가 → 뭐가 좋아지나 → 얼마나 → 왜 이거 → 뭐가 오나 → 어떻게 쓰나 → 망설임 풀기.
 export const BLOCKS = {
   hero: "첫 화면", forWhom: "이런 분께", points: "좋은 점", scenes: "숫자를 장면으로", highlight: "주인공 하나",

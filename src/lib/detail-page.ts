@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { PALETTE_IDS, PALETTES, type BlockId } from "./detail-design";
+import { FONT_IDS, FONTS, PALETTE_IDS, PALETTES, type BlockId } from "./detail-design";
 import { checkDetail, issueNotes } from "./detail-check";
 
 export const PRODUCT_TYPES = {
@@ -25,16 +25,17 @@ const Img = z.number().int().nullable().describe("붙일 원본 이미지 번호
 export const DetailPage = z.object({
   productType: z.enum(keys(PRODUCT_TYPES)),
   palette: z.enum(PALETTE_IDS).describe("상품 사진의 대표색에 가장 가까운 색조합"),
+  font: z.enum(FONT_IDS).describe("제목 글꼴: 상품 주제에 맞는 것"),
   hook: z.object({
     structure: z.enum(keys(HOOKS)),
     why: z.string().describe("이 구조를 고른 이유 한 줄 (셀러에게 보여 줌)"),
   }),
   hero: z.object({
-    label: z.string().describe("큰 줄 위 작은 알약 문구: 누구에게, 어떤 순간 (15자 안팎)"),
-    headline: z.string().describe("첫 화면 큰 줄: 제품명이 아니라 살 사람의 고민·장면·별명. 20자 안팎, 줄바꿈은 \\n 한 번까지"),
+    label: z.string().describe("큰 줄 위 작은 알약 문구: 누구에게, 또는 어디서 온 상품인지 (15자 안팎)"),
+    headline: z.string().describe("첫 화면 큰 줄: 가장 센 강점 + 무슨 상품인지가 한 번에 보이는 광고 문구. 20자 안팎, 줄바꿈은 \\n 한 번까지"),
     sub: z.string().describe("큰 줄 아래 작게: 제품명 · 핵심 사양"),
     chips: z.array(z.string()).describe("원본에서 확인되는 짧은 특징 2~3개, 각 10자 안팎"),
-    imageIndex: Img,
+    imageIndex: Img.describe("첫 화면 사진: 흰 배경 누끼컷보다 실제 현장(밭·농장·쓰는 장면)에서 찍은 사진"),
   }),
   forWhom: z.array(z.string()).describe("이런 분께 추천해요: 고객이 실제로 겪는 상황 3줄"),
   points: z.array(z.object({
@@ -74,7 +75,8 @@ const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자�
 
 짜는 법
 - 살 사람 한 명을 먼저 정한다. 셀러가 적은 한 줄이 있으면 그 사람을 따른다.
-- 첫 화면 큰 줄(hero.headline)은 제품명·사양이 아니라 그 사람의 고민이나 쓰는 장면, 또는 별명처럼 기억되는 한 줄이다. 제품명과 핵심 사양은 hero.sub에 작게.
+- 첫 화면 큰 줄(hero.headline)은 이 상품을 확실하게 알리는 광고 문구다. 원본에서 가장 센 강점 하나(숫자·산지·원료·만드는 법)와 무슨 상품인지(예: 서귀포 감귤)가 한 번에 보이게 쓴다. 말장난, 번역투, 동작을 늘어놓는 문장(예: "까 보기 전에 단맛부터 재 봤어요")은 쓰지 않는다. 소리 내 읽었을 때 광고 카피처럼 자연스러워야 한다. 살 사람의 고민·장면은 hero.label과 forWhom에서 다루고, 사양은 hero.sub에 작게.
+- 첫 화면 사진(hero.imageIndex)은 실제 현장에서 찍은 사진을 고른다: 신선식품은 밭·농장·수확 장면, 그 밖엔 쓰는 장면. 흰 배경 누끼컷은 POINT나 받는 구성에 쓴다. 현장 사진이 없으면 checkBeforeUpload에 "첫 화면에 쓸 현장 사진(농장·쓰는 장면)을 넣으면 더 좋아요"라고 적는다.
 - 첫 화면 여는 법을 하나 고르고(hook.structure) 이유를 한 줄 남긴다: ${Object.entries(HOOKS).map(([k, v]) => `${k}(${v})`).join(" / ")}
 - 장점은 스펙 말(쿨링, 저자극) 대신 고객이 실제로 하는 말(바르자마자 시원해요)로. POINT는 제목 한 줄 + 근거 한 줄.
 - 숫자는 손에 잡히는 장면으로 바꾼다(150g → 귤 하나 크기). 원본에 있는 숫자만 쓴다.
@@ -91,6 +93,7 @@ const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자�
 - 해요체, 짧은 문장. 이모지와 과장(최고, 완벽, 압도적 등)은 쓰지 않는다.
 - 상품 종류(productType)별로 checkBeforeUpload에 챙길 것: 유아용품은 KC 인증번호·사용 연령, 반려동물은 급여 대상·성분, 화장품은 기능성 표현(미백·주름·자외선)은 심사받은 것만이고 치료·재생 같은 의약품 표현 금지, 건강기능식품은 질병 예방·치료 표현 금지와 기능성 문구 원본 그대로, 신선식품은 원산지·보관법, 가공식품은 원재료·알레르기·소비기한, 침구·의류는 소재·세탁법·사이즈표, 신발은 mm 사이즈·발볼, 가전은 KC 전기·전파 인증과 정격 전압, 가구는 크기·조립 여부, 주방용품은 식품용 표시·소재, 브랜드 재판매는 정품 증빙.
 - 색조합(palette)은 상품 사진의 대표색에 가장 가까운 것: ${Object.entries(PALETTES).map(([k, v]) => `${k}=${v.name}(${v.fit})`).join(", ")}
+- 제목 글꼴(font)은 상품 주제에 맞춘다(첫 줄·소제목·큰 숫자에만 쓰인다): ${Object.entries(FONTS).map(([k, v]) => `${k}=${v.name}(${v.fit})`).join(", ")}
 - 테무 칸: goodsName은 검색어를 앞에, bulletPoints는 3~5개, description은 2000자 이내 일반 글.`;
 
 export type GenerateInput = { title: string; priceKrw: number | null; pitch: string; text: string; images: string[] };

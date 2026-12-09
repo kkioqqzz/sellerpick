@@ -12,6 +12,11 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
+    "@fontsource/black-han-sans": "^5.3.1",
+    "@fontsource/do-hyeon": "^5.3.1",
+    "@fontsource/gowun-batang": "^5.3.1",
+    "@fontsource/jua": "^5.3.1",
+    "@fontsource/nanum-myeongjo": "^5.3.1",
     "html-to-image": "^1.11.13",
     "next": "^16.5.1",
     "nodemailer": "^10.6.5",

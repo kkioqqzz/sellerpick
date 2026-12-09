@@ -7,6 +7,7 @@
   "detail": {
     "productType": "processed",
     "palette": "honey",
+    "font": "neat",
     "hook": { "structure": "장면 약속", "why": "유자청은 추운 날 따뜻한 한 잔을 떠올리게 하는 게 고르는 가장 큰 이유라서요." },
     "hero": {
       "label": "추운 저녁, 나를 챙기는 분께",
