@@ -1,0 +1,134 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { endSession, logIn, requireSeller, signUp, startSession } from "@/lib/auth";
+import { withSeller } from "@/lib/db";
+import { encrypt } from "@/lib/crypto";
+import type { DetailPage } from "@/lib/detail-page";
+import {
+  createFromUrl, createManual, generateDetail, getProduct, updateProduct, uploadToTemu, type ProductFields,
+} from "@/lib/products";
+
+// 한국어로 쓴 오류(우리가 셀러에게 보여 주려고 만든 것)만 그대로 보여 주고, 나머지는 기록만 한다.
+function userMessage(e: unknown) {
+  const msg = e instanceof Error ? e.message : "";
+  if (/[가-힣]/.test(msg)) return msg;
+  console.error(e);
+  return "문제가 생겼어요. 잠시 후 다시 해 주세요.";
+}
+
+async function attempt(failTo: string, fn: () => Promise<string>) {
+  let to: string;
+  try {
+    to = await fn();
+  } catch (e) {
+    redirect(`${failTo}${failTo.includes("?") ? "&" : "?"}error=${encodeURIComponent(userMessage(e))}`);
+  }
+  redirect(to);
+}
+
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const int = (f: FormData, k: string) => {
+  const v = str(f, k).replace(/[^\d]/g, "");
+  return v ? Math.min(Number(v), 1_000_000_000) : null;
+};
+const lines = (f: FormData, k: string) => str(f, k).split("\n").map((s) => s.trim()).filter(Boolean);
+
+export async function signUpAction(f: FormData) {
+  await attempt("/signup", async () => {
+    const email = str(f, "email"), pw = str(f, "password"), name = str(f, "name");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("이메일을 확인해 주세요");
+    if (pw.length < 8) throw new Error("비밀번호는 8자 이상이에요");
+    if (!name) throw new Error("상호나 이름을 적어 주세요");
+    await startSession(await signUp(email, pw, name));
+    return "/";
+  });
+}
+
+export async function logInAction(f: FormData) {
+  await attempt("/login", async () => {
+    const id = await logIn(str(f, "email"), str(f, "password"));
+    if (!id) throw new Error("이메일이나 비밀번호가 맞지 않아요");
+    await startSession(id);
+    return "/";
+  });
+}
+
+export async function logOutAction() {
+  await endSession();
+  redirect("/login");
+}
+
+export async function importAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/products", async () => `/products/${await createFromUrl(s.id, str(f, "url"))}?imported=1`);
+}
+
+function productFields(f: FormData): ProductFields {
+  const title = str(f, "title");
+  if (!title) throw new Error("상품명을 적어 주세요");
+  const images = lines(f, "images").filter((u) => /^https?:\/\//.test(u)).slice(0, 20);
+  return { title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images, sourceText: str(f, "sourceText").slice(0, 5000) };
+}
+
+export async function createManualAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/products/new", async () => `/products/${await createManual(s.id, productFields(f))}`);
+}
+
+export async function saveProductAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/products/${id}`, async () => {
+    const p = await getProduct(s.id, id);
+    if (!p) throw new Error("상품을 찾을 수 없어요");
+    let detail: DetailPage | null = null;
+    if (p.detail && f.has("goodsName")) {
+      detail = {
+        ...p.detail,
+        goodsName: str(f, "goodsName"), headline: str(f, "headline"),
+        bulletPoints: lines(f, "bulletPoints").slice(0, 5), description: str(f, "description").slice(0, 2000),
+      };
+    }
+    await updateProduct(s.id, id, productFields(f), detail);
+    return `/products/${id}?saved=1`;
+  });
+}
+
+export async function generateAction(id: string) {
+  const s = await requireSeller();
+  await attempt(`/products/${id}`, async () => {
+    await generateDetail(s.id, s.plan, id);
+    revalidatePath("/", "layout");
+    return `/products/${id}?generated=1`;
+  });
+}
+
+export async function uploadAction(id: string) {
+  const s = await requireSeller();
+  await attempt(`/products/${id}`, async () => {
+    const r = await uploadToTemu(s.id, id);
+    return `/products/${id}?${r.test ? "uploadedTest" : "uploaded"}=1`;
+  });
+}
+
+export async function saveTemuAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/settings", async () => {
+    const token = str(f, "accessToken");
+    const days = Math.max(1, Math.min(int(f, "shipmentLimitDay") ?? 2, 30));
+    const testMode = f.get("testMode") === "on";
+    if (!testMode && !token) {
+      const [existing] = await withSeller(s.id, (tx) => tx`select access_token_enc from store_connections where seller_id = ${s.id} and platform = 'temu'`);
+      if (!existing?.access_token_enc) throw new Error("실제로 올리려면 테무 액세스 토큰을 넣어 주세요");
+    }
+    await withSeller(s.id, (tx) => tx`
+      insert into store_connections (seller_id, platform, access_token_enc, cost_template_id, shipment_limit_day, test_mode)
+      values (${s.id}, 'temu', ${token ? encrypt(token) : null}, ${str(f, "costTemplate") || null}, ${days}, ${testMode})
+      on conflict (seller_id, platform) do update set
+        access_token_enc = coalesce(excluded.access_token_enc, store_connections.access_token_enc),
+        cost_template_id = excluded.cost_template_id, shipment_limit_day = excluded.shipment_limit_day,
+        test_mode = excluded.test_mode, updated_at = now()`);
+    return "/settings?saved=1";
+  });
+}
