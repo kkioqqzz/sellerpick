@@ -226,7 +226,7 @@ td.num { text-align: right; }
 .dp-pt h3 { margin-bottom: 18px; }
 .dp-scenes { display: grid; gap: 20px; }
 .dp-scene { display: flex; align-items: baseline; justify-content: center; gap: 20px; text-align: center; font-size: 30px; font-weight: 600; }
-.dp-scene b { font-size: 52px; font-weight: 800; color: var(--accent); }
+.dp-scene b { flex: none; white-space: nowrap; font-size: 52px; font-weight: 800; color: var(--accent); }
 .dp-eq { opacity: .45; }
 .dp section.dp-hl { padding: 120px 72px; }
 .dp-big { display: block; font-size: 148px; line-height: 1.05; font-weight: 900; letter-spacing: -0.04em; color: var(--accent); margin: 8px 0 28px; }
