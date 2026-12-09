@@ -84,3 +84,70 @@ export function appCreds(accessToken: string): TemuCreds | null {
   const { TEMU_APP_KEY: appKey, TEMU_APP_SECRET: appSecret, TEMU_BASE_URL: baseUrl } = process.env;
   return appKey && appSecret ? { appKey, appSecret, accessToken, baseUrl } : null;
 }
+
+// ── 2단계: 주문 수집과 송장 등록 ──
+
+export type TemuOrderLine = {
+  parentOrderSn: string; orderSn: string; goodsId: string; skuId: string;
+  goodsName: string; spec: string; quantity: number; orderedAt: Date;
+};
+export type Recipient = { name: string; phone: string; postCode: string; address: string };
+
+// shortcut: parentOrderStatus 2 = 미발송(Unshipped)로 가정(공개 문서 미러에 코드표 없음). 실제 계정으로 확인 필요.
+const UNSHIPPED = 2;
+
+export async function fetchUnshippedOrders(c: TemuCreds, since: Date): Promise<TemuOrderLine[]> {
+  const lines: TemuOrderLine[] = [];
+  for (let pageNumber = 1; pageNumber <= 50; pageNumber++) {
+    const r = await temuCall<{ totalItemNum: number; pageItems: any[] }>(c, "bg.order.list.v2.get", {
+      pageNumber, pageSize: 100, parentOrderStatus: UNSHIPPED, createAfter: Math.floor(since.getTime() / 1000),
+    });
+    for (const item of r.pageItems ?? []) {
+      const po = item.parentOrderMap;
+      for (const o of item.orderList ?? []) {
+        lines.push({
+          parentOrderSn: po.parentOrderSn, orderSn: o.orderSn, goodsId: String(o.goodsId), skuId: String(o.skuId),
+          goodsName: o.originalGoodsName || o.goodsName, spec: o.originalSpecName || o.spec || "",
+          quantity: o.quantity, orderedAt: new Date((o.orderCreateTime ?? po.parentOrderTime) * 1000),
+        });
+      }
+    }
+    if (pageNumber * 100 >= (r.totalItemNum ?? 0)) break;
+  }
+  return lines;
+}
+
+export async function fetchRecipient(c: TemuCreds, parentOrderSn: string): Promise<Recipient> {
+  const r = await temuCall<any>(c, "bg.order.shippinginfo.v2.get", { parentOrderSn });
+  return {
+    name: r.receiptName ?? "", phone: r.mobile ?? "", postCode: r.postCode ?? "",
+    address: r.addressLineAll || [r.regionName1, r.regionName2, r.regionName3, r.addressLine1, r.addressLine2].filter(Boolean).join(" "),
+  };
+}
+
+let carrierCache: { id: number; name: string }[] | null = null;
+
+export async function carrierId(c: TemuCreds, carrierName: string): Promise<number> {
+  carrierCache ??= (await temuCall<any[]>(c, "bg.logistics.companies.get", {}))
+    .map((x) => ({ id: x.logisticsServiceProviderId, name: `${x.logisticsServiceProviderName} ${x.logisticsBrandName ?? ""}` }));
+  const key = carrierName.replace(/\s/g, "");
+  const hit = carrierCache.find((x) => x.name.replace(/\s/g, "").includes(key) || key.includes(x.name.split(" ")[0]));
+  if (!hit) throw new Error(`테무에서 택배사 "${carrierName}"를 찾지 못했어요`);
+  return hit.id;
+}
+
+/** 송장 한 건을 테무 주문에 등록(자체 배송). */
+export async function confirmShipment(c: TemuCreds, o: {
+  parentOrderSn: string; orderSn: string; goodsId: string; skuId: string; quantity: number; carrier: string; trackingNumber: string;
+}) {
+  await temuCall(c, "bg.logistics.shipment.v2.confirm", {
+    sendType: 0,
+    sendRequestList: [{
+      carrierId: await carrierId(c, o.carrier),
+      trackingNumber: o.trackingNumber,
+      orderSendInfoList: [{
+        parentOrderSn: o.parentOrderSn, orderSn: o.orderSn, goodsId: Number(o.goodsId), skuId: Number(o.skuId), quantity: o.quantity,
+      }],
+    }],
+  });
+}

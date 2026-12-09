@@ -6,6 +6,10 @@ import { endSession, logIn, requireSeller, signUp, startSession } from "@/lib/au
 import { withSeller } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import type { DetailPage } from "@/lib/detail-page";
+import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
+import {
+  approveOrders, createTestOrder, markManual, markPaid, pushTracking, submitTracking, syncOrders,
+} from "@/lib/orders";
 import {
   createFromUrl, createManual, generateDetail, getProduct, updateProduct, uploadToTemu, type ProductFields,
 } from "@/lib/products";
@@ -69,7 +73,10 @@ function productFields(f: FormData): ProductFields {
   const title = str(f, "title");
   if (!title) throw new Error("상품명을 적어 주세요");
   const images = lines(f, "images").filter((u) => /^https?:\/\//.test(u)).slice(0, 20);
-  return { title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images, sourceText: str(f, "sourceText").slice(0, 5000) };
+  return {
+    title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images,
+    sourceText: str(f, "sourceText").slice(0, 5000), supplierId: str(f, "supplierId") || null,
+  };
 }
 
 export async function createManualAction(f: FormData) {
@@ -130,5 +137,82 @@ export async function saveTemuAction(f: FormData) {
         cost_template_id = excluded.cost_template_id, shipment_limit_day = excluded.shipment_limit_day,
         test_mode = excluded.test_mode, updated_at = now()`);
     return "/settings?saved=1";
+  });
+}
+
+// ── 2단계: 공급사·주문 ──
+
+export async function createSupplierAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/suppliers", async () => {
+    const name = str(f, "name");
+    if (!name) throw new Error("공급사 이름을 적어 주세요");
+    const type = str(f, "connectType") as ConnectType;
+    if (!(type in CONNECT_TYPES)) throw new Error("연결 방식을 골라 주세요");
+    const email = str(f, "email") || null;
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("이메일을 확인해 주세요");
+    return `/suppliers/${await createSupplier(s.id, { name, connectType: type, email, memo: str(f, "memo") })}?created=1`;
+  });
+}
+
+export async function rotateLinkAction(id: string) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}`, async () => { await rotateLink(s.id, id); return `/suppliers/${id}?rotated=1`; });
+}
+
+export async function markPaidAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}`, async () => {
+    const amount = await markPaid(s.id, id, str(f, "memo"));
+    return `/suppliers/${id}?paid=${amount}`;
+  });
+}
+
+export async function syncOrdersAction() {
+  const s = await requireSeller();
+  await attempt("/orders", async () => `/orders?synced=${await syncOrders(s.id, s.plan)}`);
+}
+
+export async function createTestOrderAction() {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await createTestOrder(s.id); return "/orders?testOrder=1"; });
+}
+
+export async function approveOrdersAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => {
+    const ids = f.getAll("orderId").map(String);
+    if (!ids.length) throw new Error("발주할 주문을 골라 주세요");
+    const r = await approveOrders(s.id, s.plan, ids);
+    if (r.skipped.length) throw new Error(`${r.sent}건 발주했어요. 공급사가 안 정해진 상품은 건너뛰었어요: ${r.skipped.join(", ")}`);
+    return `/orders?approved=${r.sent}`;
+  });
+}
+
+export async function markManualAction(orderId: string) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await markManual(s.id, orderId); return "/orders"; });
+}
+
+export async function sellerTrackingAction(poId: string, back: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(back, async () => {
+    await submitTracking(s.id, poId, str(f, "carrier"), str(f, "tracking"));
+    return `${back}${back.includes("?") ? "&" : "?"}tracked=1`;
+  });
+}
+
+export async function retryPushAction(poId: string) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await pushTracking(s.id, poId); return "/orders?pushed=1"; });
+}
+
+/** 공급사 전용 링크에서 송장 입력. 셀러 로그인 없이 토큰으로만 동작한다. */
+export async function supplierTrackingAction(token: string, poId: string, f: FormData) {
+  await attempt(`/s/${token}`, async () => {
+    const sup = await supplierByToken(token);
+    if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
+    await submitTracking(sup.seller_id, poId, str(f, "carrier"), str(f, "tracking"), sup.id);
+    return `/s/${token}?tracked=1`;
   });
 }
