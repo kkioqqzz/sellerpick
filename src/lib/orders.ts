@@ -4,7 +4,8 @@ import { maskRecipient } from "./mask";
 import { sendMail } from "./mailer";
 import { hasFeature, type PlanId } from "./plans";
 import { linkUrl } from "./suppliers";
-import { appCreds, confirmShipment, fetchRecipient, fetchUnshippedOrders, type Recipient, type TemuCreds } from "./temu";
+import { appCreds, confirmShipment, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds } from "./temu";
+import { autoOrderCandidates, autoPay } from "./automation";
 
 export type OrderRow = {
   id: string; temu_parent_order_sn: string; temu_order_sn: string; goods_name: string; spec: string; quantity: number;
@@ -12,6 +13,7 @@ export type OrderRow = {
   product_id: string | null; supplier_id: string | null; supplier_name: string | null;
   po_id: string | null; po_status: "sent" | "shipped" | "pushed" | "push_failed" | "canceled" | null;
   carrier: string | null; tracking_number: string | null; push_error: string | null; cost_krw: number | null;
+  pay_hold_reason: string | null; payout_id: string | null; cancel_reason: string | null;
 };
 
 export const CARRIERS = ["CJ대한통운", "한진택배", "롯데택배", "우체국택배", "로젠택배", "경동택배", "대신택배", "일양로지스", "합동택배", "CU편의점택배", "GS Postbox"];
@@ -19,7 +21,8 @@ export const CARRIERS = ["CJ대한통운", "한진택배", "롯데택배", "우�
 export const listOrders = (sellerId: string) =>
   withSeller(sellerId, (tx) => tx<OrderRow[]>`
     select o.*, coalesce(po.supplier_id, p.supplier_id) as supplier_id, s.name as supplier_name,
-      po.id as po_id, po.status as po_status, po.carrier, po.tracking_number, po.push_error, po.cost_krw
+      po.id as po_id, po.status as po_status, po.carrier, po.tracking_number, po.push_error, po.cost_krw,
+      po.pay_hold_reason, po.payout_id
     from orders o
     left join purchase_orders po on po.order_id = o.id
     left join products p on p.id = o.product_id
@@ -51,6 +54,21 @@ export async function syncOrders(sellerId: string, plan: PlanId): Promise<number
   if (!hasFeature(plan, "orderSync")) throw new Error("주문 수집은 스탠다드 요금제부터 쓸 수 있어요");
   const creds = await withSeller(sellerId, (tx) => temuCredsFor(tx, sellerId));
   if (!creds) return 0;
+  try {
+    const added = await pullOrders(sellerId, creds);
+    await syncCancellations(sellerId, creds);
+    await withSeller(sellerId, (tx) => tx`
+      update store_connections set last_sync_at = now(), last_sync_error = null where seller_id = ${sellerId} and platform = 'temu'`);
+    await runAutoOrder(sellerId, plan);
+    return added;
+  } catch (e) {
+    await withSeller(sellerId, (tx) => tx`
+      update store_connections set last_sync_error = ${(e as Error).message.slice(0, 300)} where seller_id = ${sellerId} and platform = 'temu'`);
+    throw e;
+  }
+}
+
+async function pullOrders(sellerId: string, creds: TemuCreds) {
   const lines = await fetchUnshippedOrders(creds, new Date(Date.now() - 14 * 864e5));
   const known = new Set((await withSeller(sellerId, (tx) => tx`select temu_order_sn from orders`)).map((r) => r.temu_order_sn));
   const recipients = new Map<string, Recipient>();
@@ -65,7 +83,7 @@ export async function syncOrders(sellerId: string, plan: PlanId): Promise<number
 }
 
 /** 연결 전에도 흐름을 끝까지 볼 수 있게 가짜 주문을 만든다. 송장도 테무로 보내지 않는다. */
-export async function createTestOrder(sellerId: string) {
+export async function createTestOrder(sellerId: string, plan: PlanId = "free") {
   await withSeller(sellerId, async (tx) => {
     const [p] = await tx`select id, title, detail, temu_goods_id from products order by (supplier_id is null), created_at desc limit 1`;
     if (!p) throw new Error("상품을 먼저 하나 등록해 주세요");
@@ -76,6 +94,13 @@ export async function createTestOrder(sellerId: string) {
       recipient: { name: "김테스트", phone: "010-1234-5678", postCode: "06236", address: "서울 강남구 테헤란로 123 4층" },
     });
   });
+  await runAutoOrder(sellerId, plan);
+}
+
+/** 자동 발주가 켜져 있으면 조건 맞는 새 주문을 바로 발주한다. */
+export async function runAutoOrder(sellerId: string, plan: PlanId) {
+  const ids = await autoOrderCandidates(sellerId, plan);
+  return ids.length ? (await approveOrders(sellerId, plan, ids)).sent : 0;
 }
 
 /**
@@ -100,7 +125,10 @@ export async function approveOrders(sellerId: string, plan: PlanId, orderIds: st
       if (r.count) sent.push(o.id);
     }
   });
-  if (sent.length) await notifyEmailSuppliers(sellerId, sent).catch((e) => console.error("발주 메일 실패", e));
+  if (sent.length) {
+    await autoPay(sellerId, plan, sent);
+    await notifyEmailSuppliers(sellerId, sent).catch((e) => console.error("발주 메일 실패", e));
+  }
   return { sent: sent.length, skipped };
 }
 
@@ -190,20 +218,87 @@ export async function pushTracking(sellerId: string, poId: string) {
   }
 }
 
-/** 송장을 받은 발주 중 아직 지급 안 한 금액을 지급 완료로 묶는다. */
+/**
+ * 송장을 받은 발주 중 아직 지급 안 한 금액을 지급 완료로 묶는다.
+ * 돌려받을 돈(취소 환급 대기)이 있으면 이번 지급에서 빼고 정산 차감으로 닫는다.
+ */
 export async function markPaid(sellerId: string, supplierId: string, memo: string) {
   return withSeller(sellerId, async (tx) => {
     const due = await tx`
       select id, cost_krw from purchase_orders
       where supplier_id = ${supplierId} and status in ('shipped', 'pushed', 'push_failed') and payout_id is null for update`;
-    const amount = due.reduce((s, r) => s + r.cost_krw, 0);
     if (!due.length) throw new Error("지급할 발주가 없어요");
+    const gross = due.reduce((s, r) => s + r.cost_krw, 0);
+    const claims = await tx<{ id: string; amount_krw: number }[]>`select id, amount_krw from supplier_claims where supplier_id = ${supplierId} and status = 'open' order by created_at for update`;
+    const offset: { id: string; amount_krw: number }[] = [];
+    let amount = gross;
+    for (const c of claims) if (c.amount_krw <= amount) { offset.push(c); amount -= c.amount_krw; }
     const [p] = await tx`
-      insert into payouts (seller_id, supplier_id, amount_krw, memo) values (${sellerId}, ${supplierId}, ${amount}, ${memo}) returning id`;
+      insert into payouts (seller_id, supplier_id, amount_krw, memo)
+      values (${sellerId}, ${supplierId}, ${amount}, ${offset.length ? `${memo} (환급 ${gross - amount}원 차감)`.trim() : memo}) returning id`;
     await tx`update purchase_orders set payout_id = ${p.id} where id = any(${due.map((r) => r.id)}::uuid[])`;
+    if (offset.length) await tx`
+      update supplier_claims set status = 'offset', resolved_payout_id = ${p.id}, resolved_at = now() where id = any(${offset.map((c) => c.id)}::uuid[])`;
     return amount;
   });
 }
+
+/**
+ * 주문 취소. 공급사가 아직 안 보낸 발주는 같이 취소하고, 이미 지급한 돈은 환급 대기로 남긴다.
+ * 이미 보낸 발주는 반품으로 처리해야 해서 여기서 막는다.
+ */
+export async function cancelOrder(sellerId: string, orderId: string, reason: string) {
+  await withSeller(sellerId, async (tx) => {
+    const [o] = await tx`select id, status from orders where id = ${orderId} for update`;
+    if (!o || o.status === "canceled") return;
+    const [po] = await tx`select * from purchase_orders where order_id = ${orderId} for update`;
+    if (po && !["sent", "canceled"].includes(po.status)) throw new Error("공급사가 이미 보낸 주문이에요. 반품으로 처리해 주세요");
+    await tx`update orders set status = 'canceled', cancel_reason = ${reason} where id = ${orderId}`;
+    if (po && po.status === "sent") {
+      await tx`update purchase_orders set status = 'canceled' where id = ${po.id}`;
+      if (po.payout_id) await tx`
+        insert into supplier_claims (seller_id, supplier_id, po_id, amount_krw)
+        values (${sellerId}, ${po.supplier_id}, ${po.id}, ${po.cost_krw}) on conflict (po_id) do nothing`;
+    }
+  });
+}
+
+/** 테무에서 취소된 주문을 찾아 반영한다. */
+async function syncCancellations(sellerId: string, creds: TemuCreds) {
+  const open = await withSeller(sellerId, (tx) => tx`
+    select o.id, o.temu_parent_order_sn from orders o left join purchase_orders po on po.order_id = o.id
+    where not o.is_test and (o.status = 'new' or (o.status = 'ordered' and po.status = 'sent'))`);
+  if (!open.length) return;
+  const statuses = await fetchOrderStatuses(creds, [...new Set(open.map((o) => o.temu_parent_order_sn as string))]);
+  for (const o of open) {
+    if (statuses.get(o.temu_parent_order_sn) === TEMU_CANCELED) {
+      await cancelOrder(sellerId, o.id, "테무에서 취소됨").catch((e) => console.error("취소 반영 실패", o.id, e));
+    }
+  }
+}
+
+/** 환급 대기 정리: 공급사가 돈을 돌려줬거나(refunded) 예치금으로 돌려줬을 때(deposit). */
+export async function resolveClaim(sellerId: string, claimId: string, mode: "refunded" | "deposit") {
+  await withSeller(sellerId, async (tx) => {
+    const [c] = await tx`
+      update supplier_claims set status = 'refunded', resolved_at = now() where id = ${claimId} and status = 'open' returning *`;
+    if (!c) throw new Error("이미 정리된 환급이에요");
+    if (mode === "deposit") await tx`
+      insert into supplier_deposits (seller_id, supplier_id, amount_krw, memo) values (${sellerId}, ${c.supplier_id}, ${c.amount_krw}, '취소 환급')`;
+  });
+}
+
+export const listClaims = (sellerId: string, supplierId: string) =>
+  withSeller(sellerId, (tx) => tx`
+    select c.*, o.goods_name, o.temu_order_sn from supplier_claims c
+    join purchase_orders po on po.id = c.po_id join orders o on o.id = po.order_id
+    where c.supplier_id = ${supplierId} and c.status = 'open' order by c.created_at`);
+
+/** 공급사 링크에 "보내지 마세요"로 보여 줄 최근 취소 발주. */
+export const recentCanceled = (sellerId: string, supplierId: string) =>
+  withSeller(sellerId, (tx) => tx`
+    select po.id, o.goods_name, o.temu_order_sn, o.spec, o.quantity from purchase_orders po join orders o on o.id = po.order_id
+    where po.supplier_id = ${supplierId} and po.status = 'canceled' and po.sent_at > now() - interval '14 days' order by po.sent_at desc`);
 
 export const listPayouts = (sellerId: string, supplierId: string) =>
   withSeller(sellerId, (tx) => tx`select * from payouts where supplier_id = ${supplierId} order by paid_at desc limit 50`);

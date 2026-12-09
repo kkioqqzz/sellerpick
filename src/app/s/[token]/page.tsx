@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { supplierByToken } from "@/lib/suppliers";
-import { openPurchaseOrders } from "@/lib/orders";
+import { openPurchaseOrders, recentCanceled } from "@/lib/orders";
 import { supplierTrackingAction } from "../../actions";
 import { Flash, type Search } from "@/components/ui";
 import { TrackingForm } from "@/components/tracking-form";
@@ -12,7 +12,7 @@ export default async function SupplierLink({ params, searchParams }: { params: P
   const { token } = await params;
   const sup = await supplierByToken(token);
   if (!sup) notFound();
-  const open = await openPurchaseOrders(sup.seller_id, sup.id);
+  const [open, canceled] = await Promise.all([openPurchaseOrders(sup.seller_id, sup.id), recentCanceled(sup.seller_id, sup.id)]);
   const waiting = open.filter((o) => o.status === "sent");
   const entered = open.filter((o) => o.status !== "sent");
 
@@ -25,6 +25,12 @@ export default async function SupplierLink({ params, searchParams }: { params: P
       </div></div>
       <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다." }} />
 
+      {canceled.length > 0 && (
+        <div className="alert" role="alert">
+          <b>취소된 주문이에요. 보내지 마세요.</b>
+          {canceled.map((c) => <div key={c.id} className="small">{c.goods_name} {c.spec} × {c.quantity} · {c.temu_order_sn}</div>)}
+        </div>
+      )}
       {waiting.length === 0 && <div className="card"><p>지금 보내실 발주가 없어요.</p></div>}
       {waiting.length > 0 && (
         <div className="panel">

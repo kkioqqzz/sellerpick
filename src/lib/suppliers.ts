@@ -12,6 +12,7 @@ export const CONNECT_TYPES: Record<ConnectType, string> = {
 export type Supplier = {
   id: string; name: string; connect_type: ConnectType; contact_email: string | null; memo: string;
   link_token_enc: string | null; open_count: number; unpaid_krw: number;
+  trusted: boolean; deposit_krw: number; claims_krw: number;
 };
 
 const newToken = () => {
@@ -26,7 +27,10 @@ export const listSuppliers = (sellerId: string) =>
   withSeller(sellerId, (tx) => tx<Supplier[]>`
     select s.*,
       count(po.id) filter (where po.status = 'sent')::int as open_count,
-      coalesce(sum(po.cost_krw) filter (where po.status in ('shipped', 'pushed', 'push_failed') and po.payout_id is null), 0)::int as unpaid_krw
+      coalesce(sum(po.cost_krw) filter (where po.status in ('shipped', 'pushed', 'push_failed') and po.payout_id is null), 0)::int as unpaid_krw,
+      ((select coalesce(sum(amount_krw), 0) from supplier_deposits d where d.supplier_id = s.id)
+        - (select coalesce(sum(amount_krw), 0) from payouts p where p.supplier_id = s.id and p.method = 'deposit'))::int as deposit_krw,
+      (select coalesce(sum(amount_krw), 0) from supplier_claims c where c.supplier_id = s.id and c.status = 'open')::int as claims_krw
     from suppliers s left join purchase_orders po on po.supplier_id = s.id
     group by s.id order by s.created_at`);
 

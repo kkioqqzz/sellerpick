@@ -89,6 +89,15 @@ td, th { text-align: left; padding: 10px 0; border-top: 1px solid var(--line); f
 th { color: var(--sub); font-size: 13px; border-top: 0; }
 td.num { text-align: right; }
 
+/* 상담: 메뉴 배지(빨간 알림), 말풍선 */
+.badge { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: var(--red); color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+.chat { display: flex; flex-direction: column; gap: 8px; padding: 16px 0; }
+.msg { max-width: 78%; padding: 10px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.mine { align-self: flex-end; background: var(--brand-soft); border-color: #c9eed8; }
+.msg .who { display: block; font-size: 12px; color: var(--sub); margin-bottom: 2px; }
+.toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.toggle-row:first-of-type { border-top: 0; }
+
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .side { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); padding: 12px; }

@@ -11,5 +11,5 @@ export type Feature = keyof (typeof PLANS)["free"]["features"];
 
 export const hasFeature = (plan: PlanId, f: Feature) => PLANS[plan].features[f];
 
-export const CREDIT_COST = { detailPage: 1 } as const; // 예시값
+export const CREDIT_COST = { detailPage: 1, csAnswer: 1 } as const; // 예시값
 export const SIGNUP_BONUS_CREDITS = 3; // 예시값

@@ -2,13 +2,17 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { endSession, logIn, requireSeller, signUp, startSession } from "@/lib/auth";
+import { cookies, headers } from "next/headers";
+import { endSession, logIn, requireAdmin, requireSeller, signUp, startSession } from "@/lib/auth";
+import { adminGrantCredits, adminSetPlan } from "@/lib/admin";
+import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
+import { customerSays, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
 import { withSeller } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import type { DetailPage } from "@/lib/detail-page";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  approveOrders, createTestOrder, markManual, markPaid, pushTracking, submitTracking, syncOrders,
+  approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
 } from "@/lib/orders";
 import {
   createFromUrl, createManual, generateDetail, getProduct, updateProduct, uploadToTemu, type ProductFields,
@@ -52,7 +56,9 @@ export async function signUpAction(f: FormData) {
 
 export async function logInAction(f: FormData) {
   await attempt("/login", async () => {
-    const id = await logIn(str(f, "email"), str(f, "password"));
+    // shortcut: x-forwarded-for 는 앞단 프록시가 덮어쓴다고 가정함. 프록시 없이 직접 열면 IP 제한은 우회될 수 있음(이메일 제한은 그대로).
+    const ip = (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+    const id = await logIn(str(f, "email"), str(f, "password"), ip);
     if (!id) throw new Error("이메일이나 비밀번호가 맞지 않아요");
     await startSession(id);
     return "/";
@@ -175,7 +181,7 @@ export async function syncOrdersAction() {
 
 export async function createTestOrderAction() {
   const s = await requireSeller();
-  await attempt("/orders", async () => { await createTestOrder(s.id); return "/orders?testOrder=1"; });
+  await attempt("/orders", async () => { await createTestOrder(s.id, s.plan); return "/orders?testOrder=1"; });
 }
 
 export async function approveOrdersAction(f: FormData) {
@@ -214,5 +220,93 @@ export async function supplierTrackingAction(token: string, poId: string, f: For
     if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
     await submitTracking(sup.seller_id, poId, str(f, "carrier"), str(f, "tracking"), sup.id);
     return `/s/${token}?tracked=1`;
+  });
+}
+
+export async function cancelOrderAction(orderId: string) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await cancelOrder(s.id, orderId, "셀러가 취소함"); return "/orders?canceled=1"; });
+}
+
+// ── 3단계: 자동화 ──
+
+export async function saveAutomationAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/settings", async () => {
+    await saveAutomation(s.id, s.plan, {
+      auto_order: f.get("autoOrder") === "on", auto_pay: f.get("autoPay") === "on",
+      pay_per_order_limit_krw: int(f, "perOrder") ?? 100000, pay_daily_limit_krw: int(f, "daily") ?? 500000,
+    });
+    return "/settings?autoSaved=1";
+  });
+}
+
+export async function setTrustedAction(supplierId: string, trusted: boolean) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${supplierId}`, async () => { await setTrusted(s.id, supplierId, trusted); return `/suppliers/${supplierId}?trusted=1`; });
+}
+
+export async function addDepositAction(supplierId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${supplierId}`, async () => {
+    await addDeposit(s.id, supplierId, int(f, "amount") ?? 0, str(f, "memo"));
+    return `/suppliers/${supplierId}?deposited=1`;
+  });
+}
+
+export async function resolveClaimAction(supplierId: string, claimId: string, mode: "refunded" | "deposit") {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${supplierId}`, async () => { await resolveClaim(s.id, claimId, mode); return `/suppliers/${supplierId}?resolved=1`; });
+}
+
+// ── 운영자 ──
+
+export async function adminCreditsAction(sellerId: string, f: FormData) {
+  await requireAdmin();
+  await attempt("/admin", async () => {
+    await adminGrantCredits(sellerId, Number(str(f, "amount")), str(f, "reason"));
+    return "/admin?granted=1";
+  });
+}
+
+export async function adminPlanAction(sellerId: string, f: FormData) {
+  await requireAdmin();
+  await attempt("/admin", async () => { await adminSetPlan(sellerId, str(f, "plan")); return "/admin?planned=1"; });
+}
+
+// ── AI 상담 ──
+
+export async function saveCsAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/cs", async () => {
+    await saveCsSettings(s.id, {
+      enabled: f.get("enabled") === "on", store_name: str(f, "storeName").slice(0, 100),
+      shipping_info: str(f, "shipping").slice(0, 2000), return_policy: str(f, "returns").slice(0, 2000),
+      hours: str(f, "hours").slice(0, 200), extra_faq: str(f, "faq").slice(0, 4000),
+    });
+    return "/cs?saved=1";
+  });
+}
+
+export async function sellerReplyAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/cs/${id}`, async () => {
+    await sellerReply(s.id, id, str(f, "body"), f.get("close") === "1");
+    return f.get("close") === "1" ? "/cs?closed=1" : `/cs/${id}`;
+  });
+}
+
+/** 고객 상담 화면(로그인 없음). 방문자는 쿠키의 무작위 토큰으로만 자기 대화를 본다. */
+export async function customerSayAction(slug: string, f: FormData) {
+  await attempt(`/c/${slug}`, async () => {
+    const shop = await shopBySlug(slug);
+    if (!shop) throw new Error("지금은 상담을 받지 않아요");
+    const jar = await cookies();
+    const name = `sp_cs_${slug}`;
+    const token = await customerSays(shop.seller_id, jar.get(name)?.value, str(f, "body"));
+    if (token) jar.set(name, token, {
+      httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: `/c/${slug}`, maxAge: 60 * 60 * 24 * 30,
+    });
+    return `/c/${slug}`;
   });
 }
