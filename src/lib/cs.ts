@@ -120,7 +120,7 @@ async function botTurn(sellerId: string, convId: string) {
 export const listConversations = (sellerId: string) =>
   withSeller(sellerId, (tx) => tx<CsConversation[]>`
     select c.id, c.status, c.handoff_reason, c.seller_unread, c.updated_at,
-      (select body from cs_messages m where m.conversation_id = c.id order by id desc limit 1) as last_body
+      (select body from cs_messages m where m.conversation_id = c.id and m.role = 'customer' order by id desc limit 1) as last_body
     from cs_conversations c order by (c.status = 'handoff') desc, c.updated_at desc limit 200`);
 
 export async function getConversation(sellerId: string, id: string) {

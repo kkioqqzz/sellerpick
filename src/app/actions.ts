@@ -6,7 +6,7 @@ import { cookies, headers } from "next/headers";
 import { endSession, logIn, requireAdmin, requireSeller, signUp, startSession } from "@/lib/auth";
 import { adminGrantCredits, adminSetPlan } from "@/lib/admin";
 import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
-import { customerSays, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
+import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
 import { withSeller } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import type { DetailPage } from "@/lib/detail-page";
@@ -232,12 +232,12 @@ export async function cancelOrderAction(orderId: string) {
 
 export async function saveAutomationAction(f: FormData) {
   const s = await requireSeller();
-  await attempt("/settings", async () => {
+  await attempt("/automation", async () => {
     await saveAutomation(s.id, s.plan, {
       auto_order: f.get("autoOrder") === "on", auto_pay: f.get("autoPay") === "on",
       pay_per_order_limit_krw: int(f, "perOrder") ?? 100000, pay_daily_limit_krw: int(f, "daily") ?? 500000,
     });
-    return "/settings?autoSaved=1";
+    return "/automation?autoSaved=1";
   });
 }
 
@@ -278,13 +278,21 @@ export async function adminPlanAction(sellerId: string, f: FormData) {
 
 export async function saveCsAction(f: FormData) {
   const s = await requireSeller();
-  await attempt("/cs", async () => {
+  await attempt("/cs/setup", async () => {
     await saveCsSettings(s.id, {
-      enabled: f.get("enabled") === "on", store_name: str(f, "storeName").slice(0, 100),
+      enabled: (await getCsSettings(s.id)).enabled, store_name: str(f, "storeName").slice(0, 100),
       shipping_info: str(f, "shipping").slice(0, 2000), return_policy: str(f, "returns").slice(0, 2000),
       hours: str(f, "hours").slice(0, 200), extra_faq: str(f, "faq").slice(0, 4000),
     });
-    return "/cs?saved=1";
+    return "/cs/setup?saved=1";
+  });
+}
+
+export async function toggleCsAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/cs", async () => {
+    await saveCsSettings(s.id, { ...(await getCsSettings(s.id)), enabled: f.get("enabled") === "on" });
+    return "/cs";
   });
 }
 

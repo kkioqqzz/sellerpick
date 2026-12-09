@@ -2,29 +2,33 @@ import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { CONNECT_TYPES, listSuppliers } from "@/lib/suppliers";
 import { createSupplierAction } from "../../actions";
-import { Flash, won, type Search } from "@/components/ui";
+import { Flash, Top, won, type Search } from "@/components/ui";
+import { I } from "@/components/icons";
 
 export default async function Suppliers({ searchParams }: { searchParams: Search }) {
   const s = await requireSeller();
   const suppliers = await listSuppliers(s.id);
   return (
     <>
-      <div className="head"><div><h1>공급사</h1><p className="sub">어떤 공급사든 추가할 수 있어요. 연결 방식만 고르면 돼요</p></div></div>
+      <Top title="공급사" back="/more" />
       <Flash searchParams={searchParams} />
       {suppliers.length > 0 && (
         <div className="panel">
           {suppliers.map((x) => (
             <Link key={x.id} className="row" href={`/suppliers/${x.id}`}>
-              <div className="grow"><p className="title">{x.name}</p><p className="sub small">{CONNECT_TYPES[x.connect_type]}{x.contact_email && ` · ${x.contact_email}`}</p></div>
-              {x.open_count > 0 && <span className="dot blue">송장 대기 {x.open_count}</span>}
-              {x.unpaid_krw > 0 && <span className="dot">지급할 돈 {won(x.unpaid_krw)}</span>}
-              <span className="sub">›</span>
+              <span className="ic"><I name="truck" /></span>
+              <span className="t"><b>{x.name}</b><small>{CONNECT_TYPES[x.connect_type]}{x.trusted && " · 믿고 맡김"}</small></span>
+              <span className="v">
+                {x.claims_krw > 0 ? <span className="dot red">환급 대기</span> : x.open_count > 0 ? <span className="dot blue">송장 대기 {x.open_count}</span> : <span className="dot green">연결됨</span>}
+                {x.unpaid_krw > 0 && <small>지급할 돈 {won(x.unpaid_krw)}</small>}
+              </span>
             </Link>
           ))}
         </div>
       )}
-      <form className="card" action={createSupplierAction}>
+      <form className="card sec" action={createSupplierAction}>
         <h2>공급사 추가</h2>
+        <p className="sub small">어떤 공급사든 추가할 수 있어요. 연결 방식만 고르면 돼요.</p>
         <label htmlFor="name">공급사 이름</label>
         <input id="name" name="name" required />
         <label htmlFor="connectType">연결 방식</label>
@@ -37,7 +41,7 @@ export default async function Suppliers({ searchParams }: { searchParams: Search
         <input id="email" name="email" type="email" />
         <label htmlFor="memo">메모 (입금 계좌 등)</label>
         <input id="memo" name="memo" />
-        <div className="actions"><button className="btn primary">추가</button></div>
+        <button className="btn primary block" style={{ marginTop: 20 }}>추가</button>
       </form>
     </>
   );
