@@ -37,7 +37,6 @@ export default async function Cs({ searchParams }: { searchParams: Search }) {
           </div>
         ) : !ready && (
           <Link className="row" href="/cs/setup">
-            <span className="ic"><I name="doc" /></span>
             <span className="t"><b>상담 정보부터 적어 주세요</b><small>배송·교환·반품 안내가 있어야 켤 수 있어요</small></span>
             <span className="dot red">필요</span>
           </Link>
@@ -55,7 +54,6 @@ export default async function Cs({ searchParams }: { searchParams: Search }) {
           <div className="panel">
             {waiting.map((c) => (
               <Link key={c.id} className="row" href={`/cs/${c.id}`}>
-                <span className="ic"><I name="hand" /></span>
                 <span className="t"><b>&ldquo;{c.last_body}&rdquo;</b><small>{c.handoff_reason}</small></span>
                 <span className={`dot ${c.seller_unread ? "red" : ""}`}>{when(c.updated_at)}</span>
               </Link>
@@ -70,7 +68,6 @@ export default async function Cs({ searchParams }: { searchParams: Search }) {
           <div className="panel">
             {rest.slice(0, 30).map((c) => (
               <Link key={c.id} className="row" href={`/cs/${c.id}`}>
-                <span className="ic"><I name="chat" /></span>
                 <span className="t"><b>{c.last_body}</b><small>{when(c.updated_at)}</small></span>
                 <span className={`dot ${STATE[c.status][0]}`}>{STATE[c.status][1]}</span>
               </Link>

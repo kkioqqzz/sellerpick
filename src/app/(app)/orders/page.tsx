@@ -18,7 +18,6 @@ function Line({ o }: { o: OrderRow }) {
     </span>
   );
 }
-const Box = () => <span className="ic"><I name="box" /></span>;
 
 export default async function Orders({ searchParams }: { searchParams: Search }) {
   const s = await requireSeller();
@@ -86,7 +85,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           <div className="panel">
             {failed.map((o) => (
               <div key={o.id}>
-                <div className="row"><Box /><Line o={o} /><span className="dot red">{o.push_error}</span>
+                <div className="row"><Line o={o} /><span className="dot red">{o.push_error}</span>
                   <form action={retryPushAction.bind(null, o.po_id!)}><button className="btn sm">다시 등록</button></form></div>
                 <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.po_id!, "/orders")} carrier={o.carrier} tracking={o.tracking_number} /></div>
               </div>
@@ -102,7 +101,6 @@ export default async function Orders({ searchParams }: { searchParams: Search })
             {[...shipped, ...waiting].map((o) => (
               <div key={o.id}>
                 <div className="row">
-                  <Box />
                   <Line o={o} />
                   <span className="v">
                     {o.po_status === "shipped" ? <span className="dot blue">테무 등록 중</span>
@@ -125,7 +123,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           <h2>테무 등록 완료</h2>
           <div className="panel">
             {done.map((o) => (
-              <div key={o.id} className="row"><Box /><Line o={o} /><span className="v"><span className="dot green">{o.carrier}</span><small>{fmtTracking(o.tracking_number ?? "")}</small></span></div>
+              <div key={o.id} className="row"><Line o={o} /><span className="v"><span className="dot green">{o.carrier}</span><small>{fmtTracking(o.tracking_number ?? "")}</small></span></div>
             ))}
           </div>
         </div>

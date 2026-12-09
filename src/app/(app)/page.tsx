@@ -87,7 +87,6 @@ export default async function Home() {
         </div>
 
         <Link className="sline" href={hasFeature(s.plan, "orderSync") ? "/automation" : "/credits"}>
-          <span className="ic"><I name="bolt" /></span>
           <span className="t">
             <b>{syncBad ? "테무 주문 수집이 멈췄어요" : hasFeature(s.plan, "orderSync") ? `자동 발주 ${auto.auto_order ? "켜짐" : "꺼짐"} · 자동 지급 ${auto.auto_pay ? "켜짐" : "꺼짐"}` : `${PLANS[s.plan].name} 요금제`}</b>
             <small>

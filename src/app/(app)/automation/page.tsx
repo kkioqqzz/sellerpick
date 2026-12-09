@@ -48,7 +48,6 @@ export default async function Automation({ searchParams }: { searchParams: Searc
               <div className="panel">
                 {trusted.map((x) => (
                   <Link key={x.id} className="row" href={`/suppliers/${x.id}`}>
-                    <span className="ic"><I name="truck" /></span>
                     <span className="t"><b>{x.name}</b><small>예치금 {won(x.deposit_krw)}</small></span>
                     <I name="chev" className="chev" />
                   </Link>

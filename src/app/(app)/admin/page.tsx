@@ -3,7 +3,6 @@ import { listSellersForAdmin } from "@/lib/admin";
 import { PLANS, type PlanId } from "@/lib/plans";
 import { adminCreditsAction, adminPlanAction } from "../../actions";
 import { Flash, Top, type Search } from "@/components/ui";
-import { I } from "@/components/icons";
 
 // 운영자 화면: 계좌이체를 확인한 뒤 크레딧을 넣거나 요금제를 바꾼다. ADMIN_EMAILS 에 있는 계정만 열린다.
 export default async function Admin({ searchParams }: { searchParams: Search }) {
@@ -18,7 +17,6 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
         {sellers.map((x) => (
           <div key={x.id}>
             <div className="row">
-              <span className="ic"><I name="user" /></span>
               <span className="t">
                 <b>{x.name} <span className="sub small">{x.email}</span></b>
                 <small>크레딧 {x.credits} · 상품 {x.products} · 실제 주문 {x.orders} · 가입 {new Date(x.created_at).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small>

@@ -47,7 +47,6 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             {claims.map((c) => (
               <div key={c.id}>
                 <div className="row">
-                  <span className="ic"><I name="refund" /></span>
                   <span className="t"><b>{c.goods_name}</b><small>{c.temu_order_sn}</small></span>
                   <span className="v">{won(c.amount_krw)}</span>
                 </div>
@@ -74,7 +73,6 @@ export default async function SupplierPage({ params, searchParams }: { params: P
           <div className="panel" style={{ marginTop: 12 }}>
             {payouts.map((p) => (
               <div key={p.id} className="row">
-                <span className="ic"><I name={p.method === "deposit" ? "wallet" : "bank"} /></span>
                 <span className="t"><b>{p.memo || (p.method === "deposit" ? "예치금 지급" : "계좌이체")}</b>
                   <small>{new Date(p.paid_at).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small></span>
                 <span className="v">{won(p.amount_krw)}</span>
@@ -124,7 +122,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
           <div className="panel">
             {waiting.map((o) => (
               <div key={o.id}>
-                <div className="row"><span className="ic"><I name="box" /></span><span className="t"><b>{o.goods_name}</b><small>{o.spec} × {o.quantity} · {o.temu_order_sn}</small></span></div>
+                <div className="row"><span className="t"><b>{o.goods_name}</b><small>{o.spec} × {o.quantity} · {o.temu_order_sn}</small></span></div>
                 <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.id, `/suppliers/${sup.id}`)} /></div>
               </div>
             ))}

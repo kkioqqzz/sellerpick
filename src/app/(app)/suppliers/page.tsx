@@ -3,7 +3,6 @@ import { requireSeller } from "@/lib/auth";
 import { CONNECT_TYPES, listSuppliers } from "@/lib/suppliers";
 import { createSupplierAction } from "../../actions";
 import { Flash, Top, won, type Search } from "@/components/ui";
-import { I } from "@/components/icons";
 
 export default async function Suppliers({ searchParams }: { searchParams: Search }) {
   const s = await requireSeller();
@@ -16,7 +15,6 @@ export default async function Suppliers({ searchParams }: { searchParams: Search
         <div className="panel">
           {suppliers.map((x) => (
             <Link key={x.id} className="row" href={`/suppliers/${x.id}`}>
-              <span className="ic"><I name="truck" /></span>
               <span className="t"><b>{x.name}</b><small>{CONNECT_TYPES[x.connect_type]}{x.trusted && " · 믿고 맡김"}</small></span>
               <span className="v">
                 {x.claims_krw > 0 ? <span className="dot red">환급 대기</span> : x.open_count > 0 ? <span className="dot blue">송장 대기 {x.open_count}</span> : <span className="dot green">연결됨</span>}

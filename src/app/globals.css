@@ -59,7 +59,6 @@ a.row:hover, button.row:hover { background: var(--card2); }
 .row .t small.wrap { white-space: normal; }
 .row .v { text-align: right; font-weight: 600; white-space: nowrap; }
 .row .v small { display: block; font-weight: 400; font-size: 12px; color: var(--sub); }
-.ic { width: 40px; height: 40px; border-radius: 50%; background: var(--card2); color: var(--ink2); display: grid; place-items: center; flex: none; }
 .chev { color: var(--mute); }
 .sec { margin-top: 32px; }
 .sec > h2 { display: flex; justify-content: space-between; align-items: baseline; }
