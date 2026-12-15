@@ -13,6 +13,8 @@ export const PALETTES = {
   corn: { name: "옥수수 옐로 × 딥그린", fit: "제철 농산물", bg: "#FFF2D6", main: "#1B5C2D", point: "#FFC41A", ink: "#111111" },
   forest: { name: "아이보리 × 딥그린", fit: "전통주·차", bg: "#F4F2EC", main: "#3D694F", point: "#4E4428", ink: "#333330" },
   orange: { name: "크림 × 오렌지", fit: "명절 선물", bg: "#FCF4F0", main: "#FF7000", point: "#714E26", ink: "#111111" },
+  grape: { name: "검보라 × 포도즙 자주", fit: "과일 선물·와인·프리미엄 농산물(어두운 연출 사진)", bg: "#150A1D", main: "#2E1440", point: "#E2549A", ink: "#FFFFFF" },
+  char: { name: "먹색 × 고추 빨강", fit: "국물요리·고기·밀키트(어두운 연출 사진)", bg: "#141111", main: "#2A1F1A", point: "#E0362C", ink: "#FFFFFF" },
   plain: { name: "무채색", fit: "그 밖의 상품", bg: "#F5F5F3", main: "#3D3D3D", point: "#E5524B", ink: "#222222" },
 } as const;
 export type PaletteId = keyof typeof PALETTES;
@@ -65,6 +67,8 @@ export function paletteVars(id: PaletteId): Record<string, string> {
   return {
     "--bg": c.bg, "--ink": c.ink, "--main": c.main, "--point": c.point, "--accent": accent,
     "--on-main": onColor(c.main), "--on-point": onColor(c.point),
+    // 첫 화면 띠 위 강조 낱말: 포인트 색이 띠에서 읽히면 포인트, 아니면 띠 글자색
+    "--em-on-main": contrast(c.point, c.main) >= 3 ? c.point : onColor(c.main),
     "--card": light ? `color-mix(in srgb, #fff 72%, ${c.bg})` : `color-mix(in srgb, ${c.ink} 9%, ${c.bg})`,
     "--line": `color-mix(in srgb, ${c.ink} 14%, transparent)`,
   };
@@ -115,4 +119,11 @@ export function arrange(order: BlockId[], id: BlockId, op: "up" | "down" | "hide
   const n = [...order];
   [n[i], n[j]] = [n[j], n[i]];
   return n;
+}
+
+/** 제목에서 색으로 강조할 낱말 하나를 나눈다. 낱말이 없거나 제목에 없으면 null(그냥 제목만 그린다). */
+export function splitEmphasis(text: string, word: string | null | undefined): [string, string, string] | null {
+  const w = word?.trim();
+  const at = w ? text.indexOf(w) : -1;
+  return w && at >= 0 ? [text.slice(0, at), w, text.slice(at + w.length)] : null;
 }

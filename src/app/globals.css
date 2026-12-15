@@ -215,6 +215,8 @@ td.num { text-align: right; }
 .dp-pill { display: inline-block; background: var(--point); color: var(--on-point); border-radius: 999px; padding: 12px 28px; font-size: 24px; font-weight: 700; }
 .dp-hero h2 { font-family: var(--head); font-size: 76px; line-height: 1.2; font-weight: var(--head-w, 800); letter-spacing: -0.03em; margin: 36px 0 24px; white-space: pre-line; }
 .dp-sub { font-size: 26px; opacity: .82; }
+.dp em.dp-em { font-style: normal; color: var(--accent); }
+.dp-hero em.dp-em { color: var(--em-on-main); }
 .dp-chips { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 36px; }
 .dp-chips span { border: 2px solid currentColor; border-radius: 999px; padding: 8px 22px; font-size: 22px; font-weight: 600; opacity: .9; }
 .dp-hero-img { display: block; width: calc(100% - 144px); margin: -48px auto 0; aspect-ratio: 1; object-fit: cover; border-radius: 32px; box-shadow: 0 24px 60px rgba(0, 0, 0, .18); background: var(--inner); }

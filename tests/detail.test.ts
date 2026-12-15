@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import sample from "./fixtures/yuja-detail.json";
 import { checkDetail, issueNotes } from "@/lib/detail-check";
-import { BLOCK_IDS, FONTS, PALETTE_IDS, arrange, contrast, fontVars, onColor, paletteVars, setTextAt, shownBlocks } from "@/lib/detail-design";
+import { BLOCK_IDS, FONTS, PALETTE_IDS, arrange, contrast, fontVars, onColor, paletteVars, setTextAt, shownBlocks, splitEmphasis } from "@/lib/detail-design";
 import type { Detail } from "@/lib/detail-page";
 
 const d = sample.detail as Detail;
@@ -61,6 +61,7 @@ describe("색조합", () => {
       expect(contrast(v["--main"], v["--on-main"]), id).toBeGreaterThanOrEqual(3);
       expect(contrast(v["--bg"], v["--accent"]), id).toBeGreaterThanOrEqual(3);
       expect(contrast(v["--bg"], v["--ink"]), id).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(v["--main"], v["--em-on-main"]), id).toBeGreaterThanOrEqual(3);
     }
     expect(onColor("#FFD74C")).toBe("#111111");
     expect(onColor("#1F3B70")).toBe("#FFFFFF");
@@ -80,5 +81,15 @@ describe("제목 글꼴", () => {
       const pkg = f.family.replaceAll('"', "").toLowerCase().replaceAll(" ", "-");
       expect(layout, id).toContain(`@fontsource/${pkg}/${f.weight}.css`);
     }
+  });
+});
+
+describe("제목 강조 낱말", () => {
+  it("제목에 들어 있는 낱말 하나만 나누고, 없으면 그냥 둔다", () => {
+    expect(splitEmphasis("당도 보장 캠벨포도", "당도 보장")).toEqual(["", "당도 보장", " 캠벨포도"]);
+    expect(splitEmphasis("첫 알부터 달다,\n당도 보장 캠벨포도", "캠벨포도")).toEqual(["첫 알부터 달다,\n당도 보장 ", "캠벨포도", ""]);
+    expect(splitEmphasis("당도 보장 캠벨포도", "샤인머스캣")).toBeNull();
+    expect(splitEmphasis("당도 보장 캠벨포도", null)).toBeNull();
+    expect(splitEmphasis("당도 보장 캠벨포도", " ")).toBeNull();
   });
 });
