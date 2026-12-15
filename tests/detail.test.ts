@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import sample from "./fixtures/yuja-detail.json";
 import { checkDetail, issueNotes } from "@/lib/detail-check";
-import { BLOCK_IDS, FONTS, PALETTE_IDS, arrange, contrast, fontVars, onColor, paletteVars, setTextAt, shownBlocks } from "@/lib/detail-design";
+import { BLOCK_IDS, FONTS, PALETTE_IDS, arrange, contrast, fontVars, onColor, paletteVars, setTextAt, shownBlocks, splitEmphasis } from "@/lib/detail-design";
 import type { Detail } from "@/lib/detail-page";
 
 const d = sample.detail as Detail;
@@ -61,6 +61,7 @@ describe("색조합", () => {
       expect(contrast(v["--main"], v["--on-main"]), id).toBeGreaterThanOrEqual(3);
       expect(contrast(v["--bg"], v["--accent"]), id).toBeGreaterThanOrEqual(3);
       expect(contrast(v["--bg"], v["--ink"]), id).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(v["--main"], v["--em-on-main"]), id).toBeGreaterThanOrEqual(3);
     }
     expect(onColor("#FFD74C")).toBe("#111111");
     expect(onColor("#1F3B70")).toBe("#FFFFFF");
@@ -80,5 +81,77 @@ describe("제목 글꼴", () => {
       const pkg = f.family.replaceAll('"', "").toLowerCase().replaceAll(" ", "-");
       expect(layout, id).toContain(`@fontsource/${pkg}/${f.weight}.css`);
     }
+  });
+});
+
+describe("제목 강조 낱말", () => {
+  it("제목에 들어 있는 낱말 하나만 나누고, 없으면 그냥 둔다", () => {
+    expect(splitEmphasis("당도 보장 캠벨포도", "당도 보장")).toEqual(["", "당도 보장", " 캠벨포도"]);
+    expect(splitEmphasis("첫 알부터 달다,\n당도 보장 캠벨포도", "캠벨포도")).toEqual(["첫 알부터 달다,\n당도 보장 ", "캠벨포도", ""]);
+    expect(splitEmphasis("당도 보장 캠벨포도", "샤인머스캣")).toBeNull();
+    expect(splitEmphasis("당도 보장 캠벨포도", null)).toBeNull();
+    expect(splitEmphasis("당도 보장 캠벨포도", " ")).toBeNull();
+  });
+});
+
+describe("연출 컷", () => {
+  it("모든 컷 종류가 틀 칸을 다 채우고, 사진에 글자를 넣지 않게 한다", async () => {
+    const { SHOT_RECIPE_IDS, shotPrompt } = await import("../src/lib/staging");
+    for (const recipe of SHOT_RECIPE_IDS) {
+      const p = shotPrompt({ recipe, subject: "a cluster of dark purple grapes", props: "linen cloth" }, "lilac");
+      for (const k of ["[SUBJECT]", "[COMPOSITION]", "[LIGHTING]", "[LENS & CAMERA]", "[MATERIALS & TEXTURE]", "[COLOR PALETTE]", "[STYLE REFERENCE]", "[QUALITY MARKERS]", "[AVOID]"]) expect(p).toContain(k);
+      expect(p).toMatch(/any text, letters/);
+      expect(p.endsWith("resolution: 2k")).toBe(true);
+    }
+  });
+  it("키가 없으면 호출하지 않고 알려 준다", async () => {
+    const { requestShot } = await import("../src/lib/staging");
+    delete process.env.HIGGSFIELD_KEY_ID;
+    await expect(requestShot({ recipe: "heroBright", subject: "x", props: "" }, "lilac", ["https://e.x/a.jpg"])).rejects.toThrow("Higgsfield 키");
+  });
+});
+
+describe("사진 몇 장 + 짧은 설명", () => {
+  it("사진에 찍힌 글자에 있는 숫자는 근거로 인정한다", async () => {
+    const { sourceWithPhotos } = await import("../src/lib/detail-page");
+    const label = { ...d, photos: [{ index: 0, kind: "라벨" as const, shows: "병 라벨", text: "고흥 유자청 750g" }] };
+    const big = setTextAt(label, "hero.sub", "유자청 750g");
+    expect(checkDetail(big, src).map((i) => i.text)).toContain("750");
+    expect(checkDetail(big, sourceWithPhotos(src, big)).map((i) => i.text)).not.toContain("750");
+  });
+
+  it("사진 읽은 것과 영어 촬영 지시(shots)는 검사하지 않는다", () => {
+    const x = { ...d, shots: [{ ...d.shots[0], subject: "about 20 cm jar" }], photos: [{ index: 0, kind: "기타" as const, shows: "용량 500ml", text: "1위" }] };
+    expect(checkDetail(x, src)).toEqual([]);
+  });
+
+  it("만든 연출 컷을 계획한 자리에 걸고 계획 목록에서 뺀다", async () => {
+    const { placeShot } = await import("../src/lib/detail-page");
+    const hero = placeShot(d, d.shots[0], 7);
+    expect(hero.hero.imageIndex).toBe(7);
+    expect(hero.shots).toEqual([]);
+    const pt = { block: "points" as const, index: null, recipe: "cutMacro" as const, subject: "s", props: "p" };
+    const placed = placeShot({ ...d, shots: [pt] }, pt, 9);
+    expect(placed.points.map((p) => p.imageIndex)).toEqual([1, 9, 2]); // 사진 없는 POINT 먼저
+    expect(placeShot({ ...d, shots: [{ ...pt, index: 0 }] }, { ...pt, index: 0 }, 9).points[0].imageIndex).toBe(9);
+  });
+
+  it("폰 사진은 방향을 바로잡고 메타데이터(위치 등)를 지운 JPEG로 저장한다", async () => {
+    const sharp = (await import("sharp")).default;
+    const { toJpeg } = await import("../src/lib/photos");
+    const phone = await sharp({ create: { width: 3000, height: 1000, channels: 3, background: "#6a2c8c" } })
+      .withExif({ IFD0: { Copyright: "seller" } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    expect((await sharp(phone).metadata()).exif).toBeDefined();
+    const out = await toJpeg(phone);
+    const m = await sharp(out).metadata();
+    expect(m.format).toBe("jpeg");
+    expect(m.exif).toBeUndefined();
+    expect([m.width, m.height]).toEqual([667, 2000]); // 세로로 돌리고 긴 변 2000
+    await expect(toJpeg(Buffer.from("not an image"))).rejects.toThrow("사진을 읽지 못했어요");
+  });
+
+  it("학스필드가 아닌 상태 주소에는 키를 보내지 않는다", async () => {
+    const { waitShot } = await import("../src/lib/staging");
+    await expect(waitShot("https://evil.example/requests/1/status")).rejects.toThrow("상태 주소");
   });
 });

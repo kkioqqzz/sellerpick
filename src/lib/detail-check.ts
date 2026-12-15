@@ -8,7 +8,8 @@ const CLAIMS = [
 ];
 const HYPE = ["최고", "혁신적", "완벽", "놀라운", "압도적", "독보적", "극강", "역대급", "기적", "마법"];
 // 셀러에게만 보이는 칸은 검사하지 않는다.
-const SKIP = new Set(["hook", "checkBeforeUpload", "searchKeywords", "productType", "palette", "font", "order"]);
+// photos(AI가 사진에서 읽은 것)와 shots(영어 촬영 지시)도 고객에게 안 보인다.
+const SKIP = new Set(["hook", "checkBeforeUpload", "searchKeywords", "productType", "palette", "font", "order", "photos", "shots"]);
 
 function strings(v: unknown, path: string, out: [string, string][]) {
   if (typeof v === "string") out.push([path, v]);

@@ -1,16 +1,23 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { Detail } from "@/lib/detail-page";
-import { fontVars, paletteVars, shownBlocks, type BlockId } from "@/lib/detail-design";
+import { fontVars, paletteVars, shownBlocks, splitEmphasis, type BlockId } from "@/lib/detail-design";
 
 export type Notice = { shipping: string; returns: string } | null;
 
 // 공급사 이미지는 같은 주소(우리 서버)를 거쳐 보여 줘야 이미지로 내려받을 때 막히지 않는다.
+// 셀러가 올린 사진(/api/photo/...)은 이미 우리 주소다.
 const imgSrc = (images: string[], i: number | null) =>
-  i != null && images[i] ? `/api/img?u=${encodeURIComponent(images[i])}` : null;
+  i != null && images[i] ? (images[i].startsWith("/") ? images[i] : `/api/img?u=${encodeURIComponent(images[i])}`) : null;
+
+/** 강조 낱말 하나만 색을 바꿔 그린다(크몽 에이전시 상세페이지 공통 문법). */
+function Em({ text, word }: { text: string; word?: string | null }) {
+  const parts = splitEmphasis(text, word);
+  return parts ? <>{parts[0]}<em className="dp-em">{parts[1]}</em>{parts[2]}</> : <>{text}</>;
+}
 
 /** 860px 폭 상세페이지. 글자마다 data-path가 있어서 화면에서 눌러 바로 고칠 수 있다. */
-export function DetailRender({ d, images, notice, tools }: {
-  d: Detail; images: string[]; notice: Notice; tools?: (b: BlockId, i: number, shown: BlockId[]) => ReactNode;
+export function DetailRender({ d, images, notice, price, tools }: {
+  d: Detail; images: string[]; notice: Notice; price?: number | null; tools?: (b: BlockId, i: number, shown: BlockId[]) => ReactNode;
 }) {
   const img = (i: number | null, cls = "dp-img") => {
     const src = imgSrc(images, i);
@@ -23,13 +30,17 @@ export function DetailRender({ d, images, notice, tools }: {
       <section className="dp-hero">
         <div className="dp-band">
           <span className="dp-pill" data-path="hero.label">{d.hero.label}</span>
-          <h2 data-path="hero.headline">{d.hero.headline}</h2>
+          {d.hero.kicker && <p className="dp-kicker" data-path="hero.kicker">{d.hero.kicker}</p>}
+          <h2 data-path="hero.headline"><Em text={d.hero.headline} word={d.hero.emphasis} /></h2>
           <p className="dp-sub" data-path="hero.sub">{d.hero.sub}</p>
           {d.hero.chips.length > 0 && (
             <div className="dp-chips">{d.hero.chips.map((c, i) => <span key={i} data-path={`hero.chips.${i}`}>{c}</span>)}</div>
           )}
         </div>
-        {img(d.hero.imageIndex, "dp-hero-img")}
+        <div className="dp-hero-photo">
+          {img(d.hero.imageIndex, "dp-hero-img")}
+          {price ? <b className="dp-badge">{price.toLocaleString("ko-KR")}<small>원</small></b> : null}
+        </div>
       </section>
     ),
     forWhom: () => (
@@ -45,10 +56,11 @@ export function DetailRender({ d, images, notice, tools }: {
       <section className="dp-points">
         {d.points.map((pt, i) => (
           <div className="dp-pt" key={i}>
-            <p className="dp-eye">POINT {String(i + 1).padStart(2, "0")}</p>
-            <h3 data-path={`points.${i}.title`}>{pt.title}</h3>
+            <p className="dp-tab">POINT {String(i + 1).padStart(2, "0")}</p>
+            {pt.kicker && <p className="dp-kicker" data-path={`points.${i}.kicker`}>{pt.kicker}</p>}
+            <h3 data-path={`points.${i}.title`}><Em text={pt.title} word={pt.emphasis} /></h3>
             <p className="dp-body" data-path={`points.${i}.body`}>{pt.body}</p>
-            {img(pt.imageIndex)}
+            {img(pt.imageIndex, i === 0 ? "dp-img dp-arch" : "dp-img")}
           </div>
         ))}
       </section>

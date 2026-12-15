@@ -3,8 +3,10 @@ import { requireSeller } from "@/lib/auth";
 import { getCsSettings } from "@/lib/cs";
 import { MAX_REVISIONS, getProduct } from "@/lib/products";
 import { CREDIT_COST } from "@/lib/plans";
+import { SHOT_PLACES } from "@/lib/detail-page";
+import { SHOT_RECIPES } from "@/lib/staging";
 import { BLOCKS, BLOCK_IDS, FONTS, FONT_IDS, PALETTES, PALETTE_IDS, orderOf } from "@/lib/detail-design";
-import { blockAction, fontAction, generateAction, paletteAction, reviseAction, saveProductAction, uploadAction } from "../../../actions";
+import { blockAction, fontAction, generateAction, paletteAction, reviseAction, saveProductAction, shotsAction, uploadAction } from "../../../actions";
 import { Flash, StatusDot, Top, won, type Search } from "@/components/ui";
 import { I } from "@/components/icons";
 import { ProductFields } from "@/components/product-fields";
@@ -26,6 +28,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const notice = cs.shipping_info.trim() && cs.return_policy.trim() ? { shipping: cs.shipping_info, returns: cs.return_policy } : null;
   const hidden = d && !legacy ? BLOCK_IDS.filter((b) => !orderOf(d).includes(b)) : [];
   const left = MAX_REVISIONS - p.revisions;
+  const shots = d && !legacy ? (d.shots ?? []).filter((x) => (SHOT_PLACES as readonly string[]).includes(x.block)) : [];
 
   return (
     <>
@@ -36,6 +39,8 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         revised: "말한 대로 고쳤어요.",
         saved: "저장했어요.",
         uploaded: "테무에 올렸어요.",
+        shotsFailed: "연출 컷 일부는 못 만들었어요. 못 만든 컷의 크레딧은 돌려드렸어요.",
+        shots: "연출 컷을 만들어 상세페이지에 걸었어요.",
         uploadedTest: "테스트 모드로 올렸어요(실제 테무에는 안 올라감). 설정에서 테무를 연결하면 실제로 올라가요.",
       }} />
       {p.temu_error && p.status === "upload_failed" && <div className="alert">업로드 실패: {p.temu_error}</div>}
@@ -71,6 +76,14 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{d.checkBeforeUpload.map((c) => <li key={c}>{c}</li>)}</ul>
               </div>
             </div>
+          )}
+
+          {shots.length > 0 && (
+            <form className="card" action={shotsAction.bind(null, p.id)}>
+              <h2>연출 컷 {shots.length}장 만들기</h2>
+              <p className="sub">올린 사진을 기준으로 사진이 모자란 자리를 채워요: {shots.map((x) => SHOT_RECIPES[x.recipe].name).join(", ")}. 1~3분 걸려요.</p>
+              <div className="actions"><button className="btn primary block">연출 컷 만들기 · 크레딧 {CREDIT_COST.shot * shots.length}</button></div>
+            </form>
           )}
 
           <div className="card">
@@ -110,7 +123,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           </div>
 
           <DetailStudio productId={p.id} fileName={`sellerpick-${p.id.slice(0, 8)}`}>
-            <DetailRender d={d} images={p.images.slice(0, 5)} notice={notice} tools={(b, i, shown) => (
+            <DetailRender d={d} images={p.images} notice={notice} price={p.price_krw} tools={(b, i, shown) => (
               <div className="dp-tools">
                 <b>{BLOCKS[b]}</b>
                 {i > 0 && <form action={blockAction.bind(null, p.id, b, "up", shown)}><button aria-label="위로">↑</button></form>}
