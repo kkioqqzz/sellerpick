@@ -93,3 +93,20 @@ describe("제목 강조 낱말", () => {
     expect(splitEmphasis("당도 보장 캠벨포도", " ")).toBeNull();
   });
 });
+
+describe("연출 컷", () => {
+  it("모든 컷 종류가 틀 칸을 다 채우고, 사진에 글자를 넣지 않게 한다", async () => {
+    const { SHOT_RECIPE_IDS, shotPrompt } = await import("../src/lib/staging");
+    for (const recipe of SHOT_RECIPE_IDS) {
+      const p = shotPrompt({ recipe, subject: "a cluster of dark purple grapes", props: "linen cloth" }, "lilac");
+      for (const k of ["[SUBJECT]", "[COMPOSITION]", "[LIGHTING]", "[LENS & CAMERA]", "[MATERIALS & TEXTURE]", "[COLOR PALETTE]", "[STYLE REFERENCE]", "[QUALITY MARKERS]", "[AVOID]"]) expect(p).toContain(k);
+      expect(p).toMatch(/any text, letters/);
+      expect(p.endsWith("resolution: 2k")).toBe(true);
+    }
+  });
+  it("키가 없으면 호출하지 않고 알려 준다", async () => {
+    const { requestShot } = await import("../src/lib/staging");
+    delete process.env.HIGGSFIELD_KEY_ID;
+    await expect(requestShot({ recipe: "heroBright", subject: "x", props: "" }, "lilac", ["https://e.x/a.jpg"])).rejects.toThrow("Higgsfield 키");
+  });
+});

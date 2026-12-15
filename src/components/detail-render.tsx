@@ -52,6 +52,7 @@ export function DetailRender({ d, images, notice, tools }: {
         {d.points.map((pt, i) => (
           <div className="dp-pt" key={i}>
             <p className="dp-eye">POINT {String(i + 1).padStart(2, "0")}</p>
+            {pt.kicker && <p className="dp-kicker" data-path={`points.${i}.kicker`}>{pt.kicker}</p>}
             <h3 data-path={`points.${i}.title`}><Em text={pt.title} word={pt.emphasis} /></h3>
             <p className="dp-body" data-path={`points.${i}.body`}>{pt.body}</p>
             {img(pt.imageIndex)}

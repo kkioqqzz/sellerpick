@@ -206,6 +206,7 @@ td.num { text-align: right; }
 .dp section { background: var(--surface); padding: 96px 72px; text-align: center; }
 .dp h2, .dp h3, .dp p, .dp ul, .dp ol { margin: 0; padding: 0; }
 .dp h3 { font-family: var(--head); font-size: 46px; line-height: 1.3; font-weight: var(--head-w, 800); letter-spacing: -0.02em; margin-bottom: 48px; }
+.dp-kicker { font-size: 26px; font-weight: 600; color: var(--ink); opacity: 0.75; margin-bottom: 6px !important; }
 .dp-eye { font-size: 22px; font-weight: 700; letter-spacing: 0.06em; color: var(--accent); margin-bottom: 14px !important; }
 .dp-body { font-size: 26px; opacity: .78; }
 .dp-card { background: var(--inner); border-radius: 28px; padding: 40px 44px; text-align: left; }

@@ -3,6 +3,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { FONT_IDS, FONTS, PALETTE_IDS, PALETTES, type BlockId } from "./detail-design";
 import { checkDetail, issueNotes } from "./detail-check";
+import { SHOT_RECIPE_IDS, SHOT_RECIPES } from "./staging";
 
 export const PRODUCT_TYPES = {
   resell: "브랜드 재판매", baby: "유아용품", pet: "반려동물", beauty: "화장품", supplement: "건강기능식품", fresh: "신선식품",
@@ -40,7 +41,8 @@ export const DetailPage = z.object({
   }),
   forWhom: z.array(z.string()).describe("이런 분께 추천해요: 고객이 실제로 겪는 상황 3줄"),
   points: z.array(z.object({
-    title: z.string().describe("고객이 하는 말로 쓴 장점 한 줄"),
+    kicker: z.string().nullable().describe("제목 위 작은 줄: 근거를 담은 꾸밈 구절 10~15자 (예: '마블링과 육질이 피어낸'). 없으면 null"),
+    title: z.string().describe("큰 제목: 명사로 끝나는 10자 안팎, 고객이 알아듣는 말 (예: '갈비의 꽃, 6~8번대 갈비')"),
     emphasis: z.string().nullable().describe("제목 안에서 색으로 강조할 낱말 하나(제목에 그대로 들어 있는 글자). 없으면 null"),
     body: z.string().describe("그 근거 한 줄"),
     imageIndex: Img,
@@ -67,6 +69,13 @@ export const DetailPage = z.object({
   bulletPoints: z.array(z.string()).describe("테무 핵심 포인트 3~5개, 각 200자 이내"),
   description: z.string().describe("테무 상품 설명 본문, 2000자 이내 일반 글"),
   searchKeywords: z.array(z.string()).describe("고객이 검색할 만한 키워드 5~10개"),
+  shots: z.array(z.object({
+    block: z.enum(["hero", "points", "scenes", "highlight", "inBox", "howto"]).describe("이 사진이 들어갈 섹션"),
+    index: z.number().int().nullable().describe("points면 몇 번째 POINT인지(0부터), 아니면 null"),
+    recipe: z.enum(SHOT_RECIPE_IDS),
+    subject: z.string().describe("영어 한 줄: 상품을 원본 사실대로 묘사 (색·모양·담긴 모습). 브랜드·글자 없이"),
+    props: z.string().describe("영어로 소품 2~3개, 상품과 어울리고 원본과 어긋나지 않는 것"),
+  })).describe("Higgsfield로 만들 연출 컷 3~5장. 셀러 사진이 이미 그 장면을 보여 주는 섹션은 빼고, 원본 사진이 없으면 빈 배열"),
   checkBeforeUpload: z.array(z.string()).describe("셀러가 올리기 전에 확인할 것. 없으면 빈 배열"),
 });
 export type DetailPage = z.infer<typeof DetailPage>;
@@ -87,6 +96,11 @@ const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자�
 - 비교표는 원본으로 확인되는 차이가 두 개 이상일 때만. 상대는 '일반 ○○'처럼 이름 없이.
 - 받는 구성은 원본에 있는 그대로 빠짐없이.
 - 마지막엔 망설임을 푼다: 살까 말까 할 때 묻는 질문(faq)에 원본 근거로만 답한다. 배송·교환·환불 안내는 셀러 설정에서 따로 붙이니 쓰지 않는다.
+- 섹션 제목은 세 단으로 쓴다: 작은 머리말(points.kicker, 근거를 담은 꾸밈 구절) → 큰 제목(명사로 끝나는 10자 안팎) → 설명 한두 줄(body). 잘 팔리는 상세페이지 제목의 4분의 3이 명사로 끝나고, 절반은 위에 작은 머리말이 붙는다.
+- 첫 화면에 무슨 상품인지(상품 이름이나 종류)가 보이고, hero.chips로 짧은 특징 3개를 둔다.
+- 식품은 맛·식감과 즐기는 법을 꼭 다룬다. 신선식품·고기는 신선하게 오는 방법(포장·배송 속도)을 원본에 있으면 앞쪽 POINT로 올린다.
+- 고객을 붙잡는 장치는 원본 근거가 있을 때 하나씩만 쓴다: 흔한 오해를 묻고 답하기("~ 다 같다고 생각하셨나요?"), 불편 끊기("~은 이제 그만"), 생활 단위로 바꾼 숫자("한 송이에 ~알"), 이어 온 햇수("~년째"), 남다른 이유를 묻고 POINT로 답하기, 넣지 않은 것 묶음("3無").
+- 연출 컷(shots)은 셀러 사진만으로 부족한 섹션에 3~5장 계획한다. 첫 화면은 밝은 색조합이면 heroBright, 어두운 색조합이면 heroDark. 식품 POINT는 맛이면 cutMacro, 산지면 origin, 신선이면 fresh. 즐기는 법은 table·handHeld, 선물 구성은 gift. 사진에 글자를 넣지 않고, 원본에 없는 구성·크기·색을 만들지 않는다. 컷 종류: ${Object.entries(SHOT_RECIPES).map(([k, v]) => `${k}(${v.name})`).join(", ")}
 - 사진 번호(imageIndex)는 그 섹션 내용이 실제로 보이는 사진만 고른다. 같은 사진을 여러 번 쓰지 않는다.
 
 지키는 것
