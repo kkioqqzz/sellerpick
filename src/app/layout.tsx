@@ -1,4 +1,10 @@
 import "./globals.css";
+// 상세페이지 제목 글꼴 (FONTS in lib/detail-design). 쓰는 글자 조각만 그때그때 내려받는다.
+import "@fontsource/black-han-sans/400.css";
+import "@fontsource/jua/400.css";
+import "@fontsource/do-hyeon/400.css";
+import "@fontsource/gowun-batang/700.css";
+import "@fontsource/nanum-myeongjo/800.css";
 import type { ReactNode } from "react";
 import { IconSprite } from "@/components/icons";
 

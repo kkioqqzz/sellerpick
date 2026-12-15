@@ -2,14 +2,15 @@ import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { listProducts } from "@/lib/products";
 import { importAction } from "../../actions";
-import { Flash, StatusDot, won, type Search } from "@/components/ui";
+import { Flash, StatusDot, Top, won, type Search } from "@/components/ui";
 
 export default async function Products({ searchParams }: { searchParams: Search }) {
   const s = await requireSeller();
   const products = await listProducts(s.id);
   return (
     <>
-      <div className="head"><div><h1>상품</h1><p className="sub">공급사 상품을 가져와 상세페이지를 만들고 테무에 올려요</p></div></div>
+      <Top title="상세페이지" />
+      <p className="sub" style={{ marginBottom: 12 }}>공급사 상품 주소 하나면 기획부터 디자인까지 만들어 테무에 올려요.</p>
       <Flash searchParams={searchParams} />
       <form className="card" action={importAction}>
         <h2>공급사 상품 가져오기</h2>
