@@ -123,7 +123,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           </div>
 
           <DetailStudio productId={p.id} fileName={`sellerpick-${p.id.slice(0, 8)}`}>
-            <DetailRender d={d} images={p.images} notice={notice} tools={(b, i, shown) => (
+            <DetailRender d={d} images={p.images} notice={notice} price={p.price_krw} tools={(b, i, shown) => (
               <div className="dp-tools">
                 <b>{BLOCKS[b]}</b>
                 {i > 0 && <form action={blockAction.bind(null, p.id, b, "up", shown)}><button aria-label="위로">↑</button></form>}

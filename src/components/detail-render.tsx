@@ -16,8 +16,8 @@ function Em({ text, word }: { text: string; word?: string | null }) {
 }
 
 /** 860px 폭 상세페이지. 글자마다 data-path가 있어서 화면에서 눌러 바로 고칠 수 있다. */
-export function DetailRender({ d, images, notice, tools }: {
-  d: Detail; images: string[]; notice: Notice; tools?: (b: BlockId, i: number, shown: BlockId[]) => ReactNode;
+export function DetailRender({ d, images, notice, price, tools }: {
+  d: Detail; images: string[]; notice: Notice; price?: number | null; tools?: (b: BlockId, i: number, shown: BlockId[]) => ReactNode;
 }) {
   const img = (i: number | null, cls = "dp-img") => {
     const src = imgSrc(images, i);
@@ -30,13 +30,17 @@ export function DetailRender({ d, images, notice, tools }: {
       <section className="dp-hero">
         <div className="dp-band">
           <span className="dp-pill" data-path="hero.label">{d.hero.label}</span>
+          {d.hero.kicker && <p className="dp-kicker" data-path="hero.kicker">{d.hero.kicker}</p>}
           <h2 data-path="hero.headline"><Em text={d.hero.headline} word={d.hero.emphasis} /></h2>
           <p className="dp-sub" data-path="hero.sub">{d.hero.sub}</p>
           {d.hero.chips.length > 0 && (
             <div className="dp-chips">{d.hero.chips.map((c, i) => <span key={i} data-path={`hero.chips.${i}`}>{c}</span>)}</div>
           )}
         </div>
-        {img(d.hero.imageIndex, "dp-hero-img")}
+        <div className="dp-hero-photo">
+          {img(d.hero.imageIndex, "dp-hero-img")}
+          {price ? <b className="dp-badge">{price.toLocaleString("ko-KR")}<small>원</small></b> : null}
+        </div>
       </section>
     ),
     forWhom: () => (
@@ -52,11 +56,11 @@ export function DetailRender({ d, images, notice, tools }: {
       <section className="dp-points">
         {d.points.map((pt, i) => (
           <div className="dp-pt" key={i}>
-            <p className="dp-eye">POINT {String(i + 1).padStart(2, "0")}</p>
+            <p className="dp-tab">POINT {String(i + 1).padStart(2, "0")}</p>
             {pt.kicker && <p className="dp-kicker" data-path={`points.${i}.kicker`}>{pt.kicker}</p>}
             <h3 data-path={`points.${i}.title`}><Em text={pt.title} word={pt.emphasis} /></h3>
             <p className="dp-body" data-path={`points.${i}.body`}>{pt.body}</p>
-            {img(pt.imageIndex)}
+            {img(pt.imageIndex, i === 0 ? "dp-img dp-arch" : "dp-img")}
           </div>
         ))}
       </section>

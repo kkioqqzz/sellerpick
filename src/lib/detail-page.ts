@@ -41,7 +41,8 @@ export const DetailPage = z.object({
     why: z.string().describe("이 구조를 고른 이유 한 줄 (셀러에게 보여 줌)"),
   }),
   hero: z.object({
-    label: z.string().describe("큰 줄 위 작은 알약 문구: 누구에게, 또는 어디서 온 상품인지 (15자 안팎)"),
+    label: z.string().describe("맨 위 작은 알약 문구: 상품 이름이나 어디서 온 상품인지 (15자 안팎)"),
+    kicker: z.string().nullable().describe("큰 줄 바로 위 머리말: 살 사람의 마음을 여는 짧은 구절 10~15자 (예: '첫 알부터 달아야 하니까'). 없으면 null"),
     headline: z.string().describe("첫 화면 큰 줄: 가장 센 강점 + 무슨 상품인지가 한 번에 보이는 광고 문구. 20자 안팎, 줄바꿈은 \\n 한 번까지"),
     emphasis: z.string().nullable().describe("큰 줄 안에서 색으로 강조할 낱말 하나(큰 줄에 그대로 들어 있는 글자). 없으면 null"),
     sub: z.string().describe("큰 줄 아래 작게: 제품명 · 핵심 사양"),
