@@ -104,6 +104,7 @@ export function shotPrompt(s: Shot, palette: PaletteId): string {
 }
 
 // Higgsfield API (api.higgsfield.ai). 키: HIGGSFIELD_KEY_ID, HIGGSFIELD_KEY_SECRET (open.higgsfield.ai).
+// 요청 → status_url을 돌며 기다림 → completed면 images[0].url (docs.higgsfield.ai/docs/concepts/requests, polling).
 // shortcut: 키가 없어 실제 호출은 검증 못 함. 키를 받으면 estimate로 장당 값부터 재고, 응답 모양을 맞출 것.
 const API = "https://api.higgsfield.ai";
 function auth() {
@@ -126,9 +127,28 @@ export async function estimateShot(s: Shot, palette: PaletteId, productImages: s
 }
 
 /** 컷 하나 생성 요청. 결과는 7일만 보관되니 받은 즉시 우리 저장소로 옮긴다. */
-export async function requestShot(s: Shot, palette: PaletteId, productImages: string[]): Promise<unknown> {
+export async function requestShot(s: Shot, palette: PaletteId, productImages: string[]): Promise<{ status_url: string }> {
   if (!productImages.length) throw new Error("연출 컷은 상품 사진이 한 장 이상 있어야 만들어요.");
   const res = await fetch(`${API}/marketing-studio/image`, { method: "POST", headers: auth(), body: JSON.stringify(body(s, palette, productImages)) });
   if (!res.ok) throw new Error(`연출 컷 생성 실패 (${res.status})`);
   return res.json();
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 요청한 컷이 끝날 때까지 기다려 결과 이미지 주소를 준다. 2초에서 1.5배씩, 10초까지 늘려 가며 확인한다. */
+export async function waitShot(statusUrl: string, timeoutMs = 240_000): Promise<string> {
+  // 키를 실어 보내는 곳이라 학스필드 주소만 연다.
+  if (!statusUrl?.startsWith(`${API}/`)) throw new Error("연출 컷 상태 주소가 이상해요.");
+  const end = Date.now() + timeoutMs;
+  for (let wait = 2000; Date.now() < end; wait = Math.min(wait * 1.5, 10_000)) {
+    await sleep(wait);
+    const res = await fetch(statusUrl, { headers: auth() }).catch(() => null);
+    if (!res || res.status >= 500) continue;
+    if (!res.ok) throw new Error(`연출 컷 상태 확인 실패 (${res.status})`);
+    const j = (await res.json()) as { status: string; images?: { url: string }[] };
+    if (j.status === "completed" && j.images?.[0]?.url) return j.images[0].url;
+    if (["failed", "nsfw", "canceled"].includes(j.status)) throw new Error(`연출 컷을 만들지 못했어요 (${j.status})`);
+  }
+  throw new Error("연출 컷이 너무 오래 걸려요. 잠시 후 다시 해 주세요.");
 }

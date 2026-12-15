@@ -5,8 +5,9 @@ import { fontVars, paletteVars, shownBlocks, splitEmphasis, type BlockId } from 
 export type Notice = { shipping: string; returns: string } | null;
 
 // 공급사 이미지는 같은 주소(우리 서버)를 거쳐 보여 줘야 이미지로 내려받을 때 막히지 않는다.
+// 셀러가 올린 사진(/api/photo/...)은 이미 우리 주소다.
 const imgSrc = (images: string[], i: number | null) =>
-  i != null && images[i] ? `/api/img?u=${encodeURIComponent(images[i])}` : null;
+  i != null && images[i] ? (images[i].startsWith("/") ? images[i] : `/api/img?u=${encodeURIComponent(images[i])}`) : null;
 
 /** 강조 낱말 하나만 색을 바꿔 그린다(크몽 에이전시 상세페이지 공통 문법). */
 function Em({ text, word }: { text: string; word?: string | null }) {

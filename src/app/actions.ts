@@ -10,13 +10,15 @@ import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } 
 import { withSeller } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import type { Detail } from "@/lib/detail-page";
+import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
 import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
   approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
 } from "@/lib/orders";
 import {
-  changeDetail, createFromUrl, createManual, generateDetail, getProduct, reviseDetail, savePitch, updateProduct, uploadToTemu, type ProductFields,
+  changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, reviseDetail, savePitch, updateProduct,
+  uploadToTemu, type ProductFields,
 } from "@/lib/products";
 
 // 한국어로 쓴 오류(우리가 셀러에게 보여 주려고 만든 것)만 그대로 보여 주고, 나머지는 기록만 한다.
@@ -79,7 +81,7 @@ export async function importAction(f: FormData) {
 function productFields(f: FormData): ProductFields {
   const title = str(f, "title");
   if (!title) throw new Error("상품명을 적어 주세요");
-  const images = lines(f, "images").filter((u) => /^https?:\/\//.test(u)).slice(0, 20);
+  const images = lines(f, "images").filter((u) => /^https?:\/\//.test(u) || isPhotoPath(u)).slice(0, 20);
   return {
     title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images,
     sourceText: str(f, "sourceText").slice(0, 5000), pitch: str(f, "pitch").slice(0, 200), supplierId: str(f, "supplierId") || null,
@@ -89,6 +91,38 @@ function productFields(f: FormData): ProductFields {
 export async function createManualAction(f: FormData) {
   const s = await requireSeller();
   await attempt("/products/new", async () => `/products/${await createManual(s.id, productFields(f))}`);
+}
+
+/** 사진 몇 장 + 짧은 설명 → 상품을 만들고 바로 상세페이지까지. 생성이 실패해도 상품은 남는다. */
+export async function createFromPhotosAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/products/new", async () => {
+    const files = f.getAll("photos").filter((x): x is File => x instanceof File && x.size > 0);
+    if (!files.length) throw new Error("사진을 한 장 이상 올려 주세요");
+    if (files.length > MAX_PHOTOS) throw new Error(`사진은 ${MAX_PHOTOS}장까지 올릴 수 있어요`);
+    const note = str(f, "note").slice(0, 2000);
+    if (!note) throw new Error("어떤 상품인지 짧게 적어 주세요");
+    const id = await createFromPhotos(s.id, {
+      photos: await Promise.all(files.map(async (x) => Buffer.from(await x.arrayBuffer()))),
+      note, title: str(f, "title").slice(0, 300), priceKrw: int(f, "price"),
+    });
+    revalidatePath("/", "layout");
+    try {
+      await generateDetail(s.id, s.plan, id);
+    } catch (e) {
+      return `/products/${id}?error=${encodeURIComponent(userMessage(e))}`;
+    }
+    return `/products/${id}?generated=1`;
+  });
+}
+
+export async function shotsAction(id: string) {
+  const s = await requireSeller();
+  await attempt(`/products/${id}`, async () => {
+    const r = await makeShots(s.id, s.plan, id);
+    revalidatePath("/", "layout");
+    return `/products/${id}?shots=${r.made}${r.failed ? `&shotsFailed=${r.failed}` : ""}`;
+  });
 }
 
 export async function saveProductAction(id: string, f: FormData) {

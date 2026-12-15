@@ -1,18 +1,33 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, set() {}, delete() {} }) }));
-vi.mock("@/lib/detail-page", async () => {
+vi.mock("@/lib/detail-page", async (importOriginal) => {
   const { detail } = (await import("./fixtures/yuja-detail.json")).default;
   return {
+    ...(await importOriginal<object>()),
     generateDetailPage: vi.fn(async () => structuredClone(detail)),
     reviseDetailPage: vi.fn(async (_p: unknown, cur: object, ask: string) => ({ ...cur, hook: { structure: "내 답 먼저", why: ask } })),
   };
 });
 
+// 학스필드 호출과 결과 내려받기는 가짜로: 요청 → 상태 주소 → 결과 이미지.
+vi.mock("@/lib/staging", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  requestShot: vi.fn(async () => ({ status_url: "https://api.higgsfield.ai/requests/1/status" })),
+  waitShot: vi.fn(async () => "https://cdn.example/shot.jpg"),
+}));
+vi.mock("@/lib/safe-fetch", async (importOriginal) => {
+  const sharp = (await import("sharp")).default;
+  const body = await sharp({ create: { width: 800, height: 1000, channels: 3, background: "#d9c7e6" } }).jpeg().toBuffer();
+  return { ...(await importOriginal<object>()), safeFetch: vi.fn(async (url: string) => ({ url, body, type: "image/jpeg" })) };
+});
+
 const { sql, withSeller } = await import("@/lib/db");
 const { signUp } = await import("@/lib/auth");
 const { balance } = await import("@/lib/credits");
-const { MAX_REVISIONS, changeDetail, createManual, generateDetail, getProduct, listProducts, reviseDetail, uploadToTemu } = await import("@/lib/products");
+const { MAX_REVISIONS, changeDetail, createFromPhotos, createManual, generateDetail, getProduct, listProducts, makeShots, reviseDetail, uploadToTemu } =
+  await import("@/lib/products");
+const { photoData } = await import("@/lib/photos");
 const { arrange, orderOf, setTextAt } = await import("@/lib/detail-design");
 const { generateDetailPage } = await import("@/lib/detail-page");
 
@@ -106,5 +121,36 @@ describe("테무 등록", () => {
     const p = (await getProduct(s, pid))!;
     expect(p.status).toBe("uploaded");
     expect(p.temu_goods_id).toMatch(/^TEST-/);
+  });
+});
+
+describe("사진 몇 장 + 짧은 설명", () => {
+  it("올린 사진은 우리 주소로 저장되고 남의 셀러는 못 지우며, 연출 컷은 만들어 자리에 걸고 크레딧을 쓴다", async () => {
+    process.env.APP_URL = "https://app.sellerpick.test";
+    const sharp = (await import("sharp")).default;
+    const s = await signUp("photo@test.kr", "pw-photo", "P");
+    const other = await signUp("other@test.kr", "pw-other", "O");
+    const phone = await sharp({ create: { width: 1200, height: 1600, channels: 3, background: "#4b1d66" } }).jpeg().toBuffer();
+
+    const pid = await createFromPhotos(s, { photos: [phone], note: "영동 캠벨포도 2kg\n당도 보장", title: "", priceKrw: 15900 });
+    const p = (await getProduct(s, pid))!;
+    expect(p.title).toBe("영동 캠벨포도 2kg");
+    expect(p.images).toHaveLength(1);
+    expect(p.images[0]).toMatch(/^\/api\/photo\/[0-9a-f-]{36}$/);
+    expect((await photoData(p.images[0]))?.length).toBeGreaterThan(100);
+    expect(await withSeller(other, (tx) => tx`select id from photos`)).toHaveLength(0);
+    expect((await withSeller(other, (tx) => tx`delete from photos`)).count).toBe(0);
+    await expect(createFromPhotos(s, { photos: [], note: "x", title: "", priceKrw: null })).rejects.toThrow("사진을 한 장");
+
+    await generateDetail(s, "free", pid); // 예시 상세: 첫 화면 연출 컷 1장 계획
+    const bal = () => withSeller(s, (tx) => balance(tx, s));
+    const before = await bal();
+    expect(await makeShots(s, "free", pid)).toEqual({ made: 1, failed: 0 });
+    const after = (await getProduct(s, pid))!;
+    expect(after.images).toHaveLength(2);
+    expect(after.detail!.hero.imageIndex).toBe(1);
+    expect(after.detail!.shots).toEqual([]);
+    expect(await bal()).toBe(before - 1);
+    await expect(makeShots(s, "free", pid)).rejects.toThrow("만들 연출 컷이 없어요");
   });
 });

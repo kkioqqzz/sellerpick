@@ -1,7 +1,10 @@
 import { sql, withSeller, type Tx } from "./db";
 import { decrypt } from "./crypto";
 import { grant, spend } from "./credits";
-import { generateDetailPage, reviseDetailPage, type Detail } from "./detail-page";
+import { SHOT_PLACES, generateDetailPage, placeShot, reviseDetailPage, type Detail } from "./detail-page";
+import { publicUrl, savePhotos, toJpeg } from "./photos";
+import { safeFetch } from "./safe-fetch";
+import { requestShot, waitShot } from "./staging";
 import { importFromUrl } from "./import-product";
 import { CREDIT_COST, hasFeature, type PlanId } from "./plans";
 import { appCreds, uploadListing } from "./temu";
@@ -59,6 +62,53 @@ export async function updateProduct(sellerId: string, id: string, f: ProductFiel
 
 export const savePitch = (sellerId: string, id: string, pitch: string) =>
   withSeller(sellerId, (tx) => tx`update products set pitch = ${pitch} where id = ${id}`);
+
+/** 폰 사진 몇 장과 짧은 설명으로 상품을 만든다. 상품명은 비워도 된다(설명 첫머리로 임시 이름). */
+export async function createFromPhotos(sellerId: string, f: { photos: Buffer[]; note: string; title: string; priceKrw: number | null }) {
+  if (!f.photos.length) throw new Error("사진을 한 장 이상 올려 주세요");
+  const jpegs = await Promise.all(f.photos.map(toJpeg));
+  return withSeller(sellerId, async (tx) => {
+    const images = await savePhotos(tx, sellerId, jpegs);
+    const title = f.title || f.note.split("\n")[0].slice(0, 40) || "새 상품";
+    const [r] = await tx<{ id: string }[]>`
+      insert into products (seller_id, title, price_krw, images, source_text)
+      values (${sellerId}, ${title}, ${f.priceKrw}, ${tx.json(images)}, ${f.note}) returning id`;
+    return r.id;
+  });
+}
+
+/**
+ * AI가 계획한 연출 컷을 학스필드로 만들어 상품 사진 끝에 붙이고, 계획한 섹션 사진으로 건다.
+ * 컷마다 크레딧을 먼저 받고, 못 만든 컷은 돌려준다. 셀러 사진(앞 3장)이 기준 사진이다.
+ */
+// shortcut: 컷을 다 만들 때까지(최대 4분) 요청을 붙잡고 있음. 셀러가 많아지면 작업 큐로 옮긴다.
+export async function makeShots(sellerId: string, plan: PlanId, id: string): Promise<{ made: number; failed: number }> {
+  if (!hasFeature(plan, "detailPage")) throw new Error("요금제에서 상세페이지 기능이 꺼져 있어요");
+  const p = await getProduct(sellerId, id);
+  const shots = (p?.detail?.shots ?? []).filter((s) => (SHOT_PLACES as readonly string[]).includes(s.block));
+  if (!p?.detail || !shots.length) throw new Error("만들 연출 컷이 없어요");
+  if (!p.images.length) throw new Error("연출 컷은 상품 사진이 한 장 이상 있어야 만들어요.");
+  const refs = p.images.slice(0, 3).map(publicUrl);
+  const palette = p.detail.palette;
+  await withSeller(sellerId, (tx) => spend(tx, sellerId, CREDIT_COST.shot * shots.length, "연출 컷", id));
+  const results = await Promise.allSettled(shots.map(async (s) => {
+    const url = await waitShot((await requestShot(s, palette, refs)).status_url);
+    return toJpeg((await safeFetch(url, 20_000_000)).body);
+  }));
+  const done = results.flatMap((r, i) => (r.status === "fulfilled" ? [{ shot: shots[i], jpeg: r.value }] : []));
+  const failed = shots.length - done.length;
+  await withSeller(sellerId, async (tx) => {
+    if (failed) await grant(tx, sellerId, CREDIT_COST.shot * failed, "연출 컷 실패 환불", id);
+    if (!done.length) return;
+    const paths = await savePhotos(tx, sellerId, done.map((x) => x.jpeg));
+    const [row] = await tx<Product[]>`select images, detail from products where id = ${id} for update`;
+    let images = row.images, detail = row.detail!;
+    done.forEach((x, k) => { detail = placeShot(detail, x.shot, images.length); images = [...images, paths[k]]; });
+    await tx`update products set images = ${tx.json(images)}, detail = ${tx.json(detail)}, updated_at = now() where id = ${id}`;
+  });
+  if (!done.length) throw (results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason;
+  return { made: done.length, failed };
+}
 
 /** 크레딧을 먼저 차감하고 생성한다. 생성이 실패하면 크레딧을 돌려준다. */
 export async function generateDetail(sellerId: string, plan: PlanId, id: string) {
@@ -134,7 +184,7 @@ export async function uploadToTemu(sellerId: string, id: string): Promise<{ test
     const d = p.detail!;
     const r = await uploadListing(creds, {
       externalGoodsId: p.id, goodsName: d.goodsName, goodsDesc: d.description, bulletPoints: d.bulletPoints,
-      images: p.images, priceKrw: p.price_krw ?? 0, stock: p.stock,
+      images: p.images.map(publicUrl), priceKrw: p.price_krw ?? 0, stock: p.stock,
       shipmentLimitDay: conn?.shipment_limit_day ?? 2, costTemplate: conn?.cost_template_id,
     });
     await withSeller(sellerId, (tx) => tx`

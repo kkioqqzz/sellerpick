@@ -110,3 +110,48 @@ describe("연출 컷", () => {
     await expect(requestShot({ recipe: "heroBright", subject: "x", props: "" }, "lilac", ["https://e.x/a.jpg"])).rejects.toThrow("Higgsfield 키");
   });
 });
+
+describe("사진 몇 장 + 짧은 설명", () => {
+  it("사진에 찍힌 글자에 있는 숫자는 근거로 인정한다", async () => {
+    const { sourceWithPhotos } = await import("../src/lib/detail-page");
+    const label = { ...d, photos: [{ index: 0, kind: "라벨" as const, shows: "병 라벨", text: "고흥 유자청 750g" }] };
+    const big = setTextAt(label, "hero.sub", "유자청 750g");
+    expect(checkDetail(big, src).map((i) => i.text)).toContain("750");
+    expect(checkDetail(big, sourceWithPhotos(src, big)).map((i) => i.text)).not.toContain("750");
+  });
+
+  it("사진 읽은 것과 영어 촬영 지시(shots)는 검사하지 않는다", () => {
+    const x = { ...d, shots: [{ ...d.shots[0], subject: "about 20 cm jar" }], photos: [{ index: 0, kind: "기타" as const, shows: "용량 500ml", text: "1위" }] };
+    expect(checkDetail(x, src)).toEqual([]);
+  });
+
+  it("만든 연출 컷을 계획한 자리에 걸고 계획 목록에서 뺀다", async () => {
+    const { placeShot } = await import("../src/lib/detail-page");
+    const hero = placeShot(d, d.shots[0], 7);
+    expect(hero.hero.imageIndex).toBe(7);
+    expect(hero.shots).toEqual([]);
+    const pt = { block: "points" as const, index: null, recipe: "cutMacro" as const, subject: "s", props: "p" };
+    const placed = placeShot({ ...d, shots: [pt] }, pt, 9);
+    expect(placed.points.map((p) => p.imageIndex)).toEqual([1, 9, 2]); // 사진 없는 POINT 먼저
+    expect(placeShot({ ...d, shots: [{ ...pt, index: 0 }] }, { ...pt, index: 0 }, 9).points[0].imageIndex).toBe(9);
+  });
+
+  it("폰 사진은 방향을 바로잡고 메타데이터(위치 등)를 지운 JPEG로 저장한다", async () => {
+    const sharp = (await import("sharp")).default;
+    const { toJpeg } = await import("../src/lib/photos");
+    const phone = await sharp({ create: { width: 3000, height: 1000, channels: 3, background: "#6a2c8c" } })
+      .withExif({ IFD0: { Copyright: "seller" } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    expect((await sharp(phone).metadata()).exif).toBeDefined();
+    const out = await toJpeg(phone);
+    const m = await sharp(out).metadata();
+    expect(m.format).toBe("jpeg");
+    expect(m.exif).toBeUndefined();
+    expect([m.width, m.height]).toEqual([667, 2000]); // 세로로 돌리고 긴 변 2000
+    await expect(toJpeg(Buffer.from("not an image"))).rejects.toThrow("사진을 읽지 못했어요");
+  });
+
+  it("학스필드가 아닌 상태 주소에는 키를 보내지 않는다", async () => {
+    const { waitShot } = await import("../src/lib/staging");
+    await expect(waitShot("https://evil.example/requests/1/status")).rejects.toThrow("상태 주소");
+  });
+});

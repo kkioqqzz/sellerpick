@@ -4,6 +4,7 @@ import { z } from "zod";
 import { FONT_IDS, FONTS, PALETTE_IDS, PALETTES, type BlockId } from "./detail-design";
 import { checkDetail, issueNotes } from "./detail-check";
 import { SHOT_RECIPE_IDS, SHOT_RECIPES } from "./staging";
+import { isPhotoPath, photoData } from "./photos";
 
 export const PRODUCT_TYPES = {
   resell: "브랜드 재판매", baby: "유아용품", pet: "반려동물", beauty: "화장품", supplement: "건강기능식품", fresh: "신선식품",
@@ -23,7 +24,15 @@ export const HOOKS = {
 const keys = <T extends object>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
 const Img = z.number().int().nullable().describe("붙일 원본 이미지 번호(0부터), 없으면 null");
 
+export const PHOTO_KINDS = ["누끼", "현장", "구성", "라벨", "단면", "사용", "기타"] as const;
+
 export const DetailPage = z.object({
+  photos: z.array(z.object({
+    index: z.number().int(),
+    kind: z.enum(PHOTO_KINDS).describe("누끼(흰 배경 상품만), 현장(밭·농장·매장), 구성(받는 것 전부), 라벨(포장 글자·성분표), 단면(자른 속), 사용(먹는·쓰는 장면)"),
+    shows: z.string().describe("무엇이 보이는지 한 줄: 상품·색·모양·개수, 크기를 짐작할 단서"),
+    text: z.string().nullable().describe("사진에 찍힌 글자 그대로(포장·라벨·성분표·스티커). 없거나 읽기 어려우면 null, 짐작해서 채우지 않는다"),
+  })).describe("가장 먼저 채운다: 첨부 사진마다 한 줄. 사진이 없으면 빈 배열"),
   productType: z.enum(keys(PRODUCT_TYPES)),
   palette: z.enum(PALETTE_IDS).describe("상품 사진의 대표색에 가장 가까운 색조합"),
   font: z.enum(FONT_IDS).describe("제목 글꼴: 상품 주제에 맞는 것"),
@@ -103,8 +112,16 @@ const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자�
 - 연출 컷(shots)은 셀러 사진만으로 부족한 섹션에 3~5장 계획한다. 첫 화면은 밝은 색조합이면 heroBright, 어두운 색조합이면 heroDark. 식품 POINT는 맛이면 cutMacro, 산지면 origin, 신선이면 fresh. 즐기는 법은 table·handHeld, 선물 구성은 gift. 사진에 글자를 넣지 않고, 원본에 없는 구성·크기·색을 만들지 않는다. 컷 종류: ${Object.entries(SHOT_RECIPES).map(([k, v]) => `${k}(${v.name})`).join(", ")}
 - 사진 번호(imageIndex)는 그 섹션 내용이 실제로 보이는 사진만 고른다. 같은 사진을 여러 번 쓰지 않는다.
 
+사진 몇 장과 짧은 설명뿐일 때
+- 글을 쓰기 전에 사진부터 읽는다(photos). 사진에 찍힌 글자(포장·라벨·성분표)는 설명과 같은 원본이다. 상품명·산지·중량·구성은 라벨과 포장에서 먼저 찾는다.
+- 사진 종류로 자리를 정한다: 현장·사용은 첫 화면, 단면은 맛·질감 POINT, 누끼는 POINT, 구성은 받는 구성, 라벨은 상품 정보 표.
+- 상품 종류에 대해 널리 알려진 상식(품종 특성, 제철, 먹는 법·쓰는 법, 씻는 법, 보관법)은 써도 된다. 이 상품만의 숫자·산지·등급·인증·약속은 설명이나 사진 글자에 있을 때만 쓴다.
+- 모자란 섹션은 비운다(빈 배열·null). 지어내서 채우지 않는다. 대신 checkBeforeUpload에 무엇을 적으면 페이지가 나아지는지 하나씩 구체적으로 쓴다(예: "중량을 적어 주세요(예: 2kg). 숫자 섹션이 생겨요"). 5개까지, 중요한 것부터.
+- 상품명이 대충이거나 설명 첫머리뿐이면 사진과 설명으로 무슨 상품인지 정해 goodsName과 hero.sub에 쓴다.
+- 셀러 사진이 3장 이하이거나 누끼뿐이면 연출 컷(shots)으로 첫 화면과 맛·즐기는 법 POINT를 채운다. 연출 컷은 셀러 사진을 기준으로 만들어지니 subject는 photos에서 읽은 실제 모습대로 쓴다.
+
 지키는 것
-- 원본에 있는 사실만 쓴다. 원본에 없는 숫자·인증·효능·순위·정품/보증 약속은 만들지 않는다. 필요한데 없으면 checkBeforeUpload에 적는다.
+- 원본(설명과 사진에 찍힌 글자)에 있는 사실만 쓴다. 원본에 없는 숫자·인증·효능·순위·정품/보증 약속은 만들지 않는다. 필요한데 없으면 checkBeforeUpload에 적는다.
 - 후기는 만들지 않는다.
 - 공급사 문구를 베끼지 말고 새로 쓴다. 다른 브랜드 이름·상표를 쓰지 않는다.
 - 해요체, 짧은 문장. 이모지와 과장(최고, 완벽, 압도적 등)은 쓰지 않는다.
@@ -118,9 +135,21 @@ export type GenerateInput = { title: string; priceKrw: number | null; pitch: str
 const client = new Anthropic();
 
 const sourceOf = (p: GenerateInput) => [p.title, p.priceKrw ? `${p.priceKrw}원` : "", p.pitch, p.text].join("\n");
+/** 검사 기준: 셀러가 준 글 + AI가 사진에서 읽은 글자. */
+export const sourceWithPhotos = (source: string, d: Pick<DetailPage, "photos">) =>
+  [source, ...(d.photos ?? []).map((x) => x.text ?? "")].join("\n");
+
+const AI_IMAGES = 8;
+// 우리가 저장한 사진은 바깥에서 못 열 수도 있어(로컬·APP_URL 없음) 바이트로 보낸다.
+async function imageBlock(u: string) {
+  const data = isPhotoPath(u) ? await photoData(u) : null;
+  return data
+    ? { type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: data.toString("base64") } }
+    : { type: "image" as const, source: { type: "url" as const, url: u } };
+}
 
 async function ask(p: GenerateInput, task: string, effort: "low" | "medium", withImages = true): Promise<DetailPage> {
-  const images = withImages ? p.images.slice(0, 5) : [];
+  const images = withImages ? p.images.slice(0, AI_IMAGES) : [];
   const info = [
     `상품명(공급사): ${p.title}`,
     p.priceKrw ? `판매가: ${p.priceKrw.toLocaleString("ko-KR")}원` : "",
@@ -140,7 +169,7 @@ async function ask(p: GenerateInput, task: string, effort: "low" | "medium", wit
       messages: [{
         role: "user",
         content: [
-          ...images.map((url) => ({ type: "image" as const, source: { type: "url" as const, url } })),
+          ...(await Promise.all(images.map(imageBlock))),
           { type: "text" as const, text: info },
         ],
       }],
@@ -162,11 +191,11 @@ const reviseTask = (current: DetailPage, instruction: string) =>
 
 /** 근거 없는 표현이 남았으면 한 번만 스스로 고치고, 그래도 남은 건 셀러 확인 목록에 올린다. */
 async function checked(p: GenerateInput, d: DetailPage): Promise<DetailPage> {
-  let issues = checkDetail(d, sourceOf(p));
+  let issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d));
   if (issues.length) {
     const list = issues.map((i) => `- ${i.path}: "${i.text}" (${i.why})`).join("\n");
     d = await ask(p, reviseTask(d, `아래 표현은 원본에 근거가 없거나 과장이에요. 빼거나 원본에 있는 말로 바꿔 주세요.\n${list}`), "low");
-    issues = checkDetail(d, sourceOf(p));
+    issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d));
   }
   return { ...d, checkBeforeUpload: [...new Set([...d.checkBeforeUpload, ...issueNotes(issues)])] };
 }
@@ -180,4 +209,21 @@ export async function reviseDetailPage(p: GenerateInput, current: Detail, instru
   const { order, ...d } = current;
   const next = await checked(p, await ask(p, reviseTask({ ...d, checkBeforeUpload: d.checkBeforeUpload.filter((c) => !c.startsWith("근거 확인:")) }, instruction), "low"));
   return order ? { ...next, order } : next;
+}
+
+// 지금 화면에 사진 자리가 있는 섹션. scenes·highlight·howto 컷은 화면에 자리가 생기면 연다.
+export const SHOT_PLACES = ["hero", "points", "inBox"] as const;
+export type PlannedShot = DetailPage["shots"][number];
+
+/** 만든 연출 컷(사진 번호 i)을 계획한 섹션에 걸고, 계획 목록에서 뺀다. */
+export function placeShot(d: Detail, s: PlannedShot, i: number): Detail {
+  const key = JSON.stringify(s);
+  const next: Detail = { ...d, shots: d.shots.filter((x) => JSON.stringify(x) !== key) };
+  if (s.block === "hero") return { ...next, hero: { ...d.hero, imageIndex: i } };
+  if (s.block === "inBox") return { ...next, inBoxImageIndex: i };
+  if (s.block === "points") {
+    const k = s.index != null && d.points[s.index] ? s.index : d.points.findIndex((pt) => pt.imageIndex == null);
+    if (k >= 0) return { ...next, points: d.points.map((pt, j) => (j === k ? { ...pt, imageIndex: i } : pt)) };
+  }
+  return next;
 }
