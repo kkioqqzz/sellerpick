@@ -264,6 +264,20 @@ td.num { text-align: right; }
 .dp-faq i { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 24px; }
 .dp-faq .q i { background: var(--main); color: var(--on-main); }
 .dp-faq .a i { background: var(--point); color: var(--on-point); }
+.dp-en { font-family: "Poppins", "Pretendard Variable", sans-serif; font-size: 64px; line-height: 1.05; font-weight: 700; letter-spacing: 0.02em; color: var(--accent); margin-bottom: 28px !important; }
+.dp-hero .dp-en { font-size: 96px; }
+.dp-myth h3 { white-space: pre-line; }
+.dp-mx { display: grid; gap: 20px; }
+.dp-mx .dp-card { display: flex; gap: 22px; align-items: flex-start; font-size: 28px; font-weight: 600; }
+.dp-mx .no { opacity: .62; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink) 40%, transparent); }
+.dp-mx i { flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 26px; background: var(--line); }
+.dp-mx .yes { box-shadow: inset 0 0 0 3px var(--main); }
+.dp-mx .yes i { background: var(--main); color: var(--on-main); }
+.dp-stepcards { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; text-align: left; }
+.dp-stepcards li { background: var(--inner); border-radius: 28px; overflow: hidden; }
+.dp-step-img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--line); }
+.dp-stepcards p { padding: 26px 30px 32px; font-size: 26px; font-weight: 600; }
+.dp-stepcards b { display: block; font-size: 21px; letter-spacing: .06em; color: var(--accent); margin-bottom: 8px; }
 .dp-notice + .dp-notice { margin-top: 20px; }
 .dp-notice b { display: block; font-size: 24px; color: var(--accent); margin-bottom: 10px; }
 .dp-notice p { white-space: pre-line; font-size: 24px; }
@@ -278,6 +292,11 @@ td.num { text-align: right; }
 .studio { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
 .studio select { width: auto; min-height: 44px; }
 .studio .grow { flex: 1; }
+.studio { flex-wrap: wrap; }
+.dpwrap.phone { max-width: 390px; margin-left: auto; margin-right: auto; }
+.concepts { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.concepts button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 10px 16px; background: var(--card); box-shadow: var(--ring); color: inherit; cursor: pointer; }
+.concepts button[aria-pressed="true"] { background: var(--ink, #1a1d21); color: #fff; }
 .swatches { display: flex; gap: 8px; overflow-x: auto; padding: 2px; margin: -2px; scrollbar-width: none; }
 .swatches button { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line2); cursor: pointer; padding: 0; }
 .swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }

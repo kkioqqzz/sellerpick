@@ -5,8 +5,8 @@ import { MAX_REVISIONS, getProduct } from "@/lib/products";
 import { CREDIT_COST } from "@/lib/plans";
 import { SHOT_PLACES } from "@/lib/detail-page";
 import { SHOT_RECIPES } from "@/lib/staging";
-import { BLOCKS, BLOCK_IDS, FONTS, FONT_IDS, PALETTES, PALETTE_IDS, orderOf } from "@/lib/detail-design";
-import { blockAction, fontAction, generateAction, paletteAction, reviseAction, saveProductAction, shotsAction, uploadAction } from "../../../actions";
+import { BLOCKS, BLOCK_IDS, FONTS, FONT_IDS, PALETTES, PALETTE_IDS, hasBlock, orderOf } from "@/lib/detail-design";
+import { blockAction, conceptAction, fontAction, generateAction, paletteAction, referenceAction, reviseAction, saveProductAction, shotsAction, uploadAction } from "../../../actions";
 import { Flash, StatusDot, Top, won, type Search } from "@/components/ui";
 import { I } from "@/components/icons";
 import { ProductFields } from "@/components/product-fields";
@@ -26,7 +26,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const margin = p.price_krw != null && p.cost_krw != null ? p.price_krw - p.cost_krw : null;
   const canUpload = d && (p.status === "generated" || p.status === "upload_failed");
   const notice = cs.shipping_info.trim() && cs.return_policy.trim() ? { shipping: cs.shipping_info, returns: cs.return_policy } : null;
-  const hidden = d && !legacy ? BLOCK_IDS.filter((b) => !orderOf(d).includes(b)) : [];
+  const hidden = d && !legacy ? BLOCK_IDS.filter((b) => !orderOf(d).includes(b) && hasBlock(d, b, !!notice)) : [];
   const left = MAX_REVISIONS - p.revisions;
   const shots = d && !legacy ? (d.shots ?? []).filter((x) => (SHOT_PLACES as readonly string[]).includes(x.block)) : [];
 
@@ -37,6 +37,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         imported: "가져왔어요. 바로 상세페이지를 만들어 보세요.",
         generated: "상세페이지를 만들었어요. 글자를 눌러 고치거나, 말로 고쳐 달라고 해 보세요.",
         revised: "말한 대로 고쳤어요.",
+        referenced: "레퍼런스 느낌으로 안을 하나 더 만들었어요. 탭으로 비교해 보세요.",
         saved: "저장했어요.",
         uploaded: "테무에 올렸어요.",
         shotsFailed: "연출 컷 일부는 못 만들었어요. 못 만든 컷의 크레딧은 돌려드렸어요.",
@@ -119,9 +120,21 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 </form>
               </>
             )}
+            <form action={referenceAction.bind(null, p.id)} className="inline" style={{ marginTop: 12 }}>
+              <input name="reference" type="file" accept="image/jpeg,image/png,image/webp" aria-label="레퍼런스 사진" required />
+              <button className="btn" disabled={left <= 0}>레퍼런스로 안 하나 더</button>
+            </form>
+            <p className="hint">마음에 드는 상세페이지 화면 한 장을 올리면 그 색·글꼴·분위기로 안을 하나 더 만들어요(글과 사진은 가져오지 않아요). 고치기 1번으로 세요.</p>
             {!notice && <p className="hint"><Link href="/cs/setup">배송·교환 안내</Link>를 적어 두면 상세페이지 끝에 붙어요.</p>}
           </div>
 
+          {(d.concepts?.length ?? 0) > 1 && (
+            <form className="concepts" aria-label="시안 비교">
+              {d.concepts!.map((c, i) => (
+                <button key={i} formAction={conceptAction.bind(null, p.id, i)} aria-pressed={i === (d.active ?? 0)}>{i + 1}안 · {c.name}</button>
+              ))}
+            </form>
+          )}
           <DetailStudio productId={p.id} fileName={`sellerpick-${p.id.slice(0, 8)}`}>
             <DetailRender d={d} images={p.images} notice={notice} price={p.price_krw} tools={(b, i, shown) => (
               <div className="dp-tools">

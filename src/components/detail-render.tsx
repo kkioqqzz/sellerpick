@@ -24,11 +24,17 @@ export function DetailRender({ d, images, notice, price, tools }: {
     return src ? <img className={cls} src={src} alt="" /> : null;
   };
   const shown = shownBlocks(d, !!notice);
+  // 레퍼런스 안의 큰 영문 제목(섹션 맨 위)
+  const en = (b: BlockId, i: number | null = null) => {
+    const t = d.en?.find((x) => x.block === b && (x.index ?? null) === i)?.text;
+    return t ? <p className="dp-en">{t}</p> : null;
+  };
 
   const body: Record<BlockId, () => ReactNode> = {
     hero: () => (
       <section className="dp-hero">
         <div className="dp-band">
+          {en("hero")}
           <span className="dp-pill" data-path="hero.label">{d.hero.label}</span>
           {d.hero.kicker && <p className="dp-kicker" data-path="hero.kicker">{d.hero.kicker}</p>}
           <h2 data-path="hero.headline"><Em text={d.hero.headline} word={d.hero.emphasis} /></h2>
@@ -45,6 +51,7 @@ export function DetailRender({ d, images, notice, price, tools }: {
     ),
     forWhom: () => (
       <section>
+        {en("forWhom")}
         <p className="dp-eye">이런 분께 추천해요</p>
         <h3>혹시 이런 적 있나요?</h3>
         <ul className="dp-checks dp-card">
@@ -52,10 +59,21 @@ export function DetailRender({ d, images, notice, price, tools }: {
         </ul>
       </section>
     ),
+    myth: () => d.myth && (
+      <section className="dp-myth">
+        {en("myth")}
+        <h3 data-path="myth.q">{d.myth.q}</h3>
+        <div className="dp-mx">
+          <div className="dp-card no"><i>✕</i><span data-path="myth.wrong">{d.myth.wrong}</span></div>
+          <div className="dp-card yes"><i>✓</i><span data-path="myth.right">{d.myth.right}</span></div>
+        </div>
+      </section>
+    ),
     points: () => (
       <section className="dp-points">
         {d.points.map((pt, i) => (
           <div className="dp-pt" key={i}>
+            {en("points", i)}
             <p className="dp-tab">POINT {String(i + 1).padStart(2, "0")}</p>
             {pt.kicker && <p className="dp-kicker" data-path={`points.${i}.kicker`}>{pt.kicker}</p>}
             <h3 data-path={`points.${i}.title`}><Em text={pt.title} word={pt.emphasis} /></h3>
@@ -67,6 +85,7 @@ export function DetailRender({ d, images, notice, price, tools }: {
     ),
     scenes: () => (
       <section>
+        {en("scenes")}
         <p className="dp-eye">숫자로 보면</p>
         <h3>이만큼이에요</h3>
         <div className="dp-scenes">
@@ -80,6 +99,7 @@ export function DetailRender({ d, images, notice, price, tools }: {
     ),
     highlight: () => d.highlight && (
       <section className="dp-hl">
+        {en("highlight")}
         <p className="dp-eye" data-path="highlight.label">{d.highlight.label}</p>
         <b className="dp-big" data-path="highlight.big">{d.highlight.big}</b>
         <p className="dp-body" data-path="highlight.body">{d.highlight.body}</p>
@@ -87,6 +107,7 @@ export function DetailRender({ d, images, notice, price, tools }: {
     ),
     compare: () => d.compare && (
       <section>
+        {en("compare")}
         <p className="dp-eye">한눈에 비교</p>
         <h3>나란히 놓고 보면</h3>
         <table className="dp-table">
@@ -105,6 +126,7 @@ export function DetailRender({ d, images, notice, price, tools }: {
     ),
     inBox: () => (
       <section>
+        {en("inBox")}
         <p className="dp-eye">받으시는 구성</p>
         <h3>이렇게 받아요</h3>
         {img(d.inBoxImageIndex)}
@@ -113,13 +135,27 @@ export function DetailRender({ d, images, notice, price, tools }: {
     ),
     howto: () => (
       <section>
-        <p className="dp-eye">쓰는 법</p>
-        <h3>이렇게 써요</h3>
-        <ol className="dp-steps">{d.howto.map((t, i) => <li key={i}><i>{i + 1}</i><span data-path={`howto.${i}`}>{t}</span></li>)}</ol>
+        {en("howto")}
+        <p className="dp-eye">{["fresh", "processed"].includes(d.productType) ? "즐기는 법" : "쓰는 법"}</p>
+        <h3>이렇게 {["fresh", "processed"].includes(d.productType) ? "즐겨요" : "써요"}</h3>
+        {d.howtoImages?.some((x) => imgSrc(images, x)) ? (
+          // 단계 사진이 있으면 STEP 카드(사진 위, 글 아래)
+          <ol className="dp-stepcards">
+            {d.howto.map((t, i) => (
+              <li key={i}>
+                {img(d.howtoImages?.[i] ?? null, "dp-step-img") ?? <div className="dp-step-img" />}
+                <p><b>STEP {i + 1}</b><span data-path={`howto.${i}`}>{t}</span></p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <ol className="dp-steps">{d.howto.map((t, i) => <li key={i}><i>{i + 1}</i><span data-path={`howto.${i}`}>{t}</span></li>)}</ol>
+        )}
       </section>
     ),
     spec: () => (
       <section>
+        {en("spec")}
         <p className="dp-eye">상품 정보</p>
         <table className="dp-spec dp-card">
           <tbody>
@@ -132,6 +168,7 @@ export function DetailRender({ d, images, notice, price, tools }: {
     ),
     faq: () => (
       <section>
+        {en("faq")}
         <p className="dp-eye">자주 묻는 질문</p>
         <h3>궁금한 점을 모았어요</h3>
         <div className="dp-faq">
@@ -155,7 +192,7 @@ export function DetailRender({ d, images, notice, price, tools }: {
   };
 
   return (
-    <div className="dp" style={{ ...paletteVars(d.palette), ...fontVars(d.font) } as CSSProperties}>
+    <div className="dp" style={{ ...paletteVars(d.palette, d.colors), ...fontVars(d.font) } as CSSProperties}>
       {shown.map((b, i) => (
         <div className="dp-block" id={`b-${b}`} key={b}>
           {tools?.(b, i, shown)}

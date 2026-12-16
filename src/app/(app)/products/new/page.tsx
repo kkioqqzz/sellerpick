@@ -18,8 +18,10 @@ export default async function NewProduct({ searchParams }: { searchParams: Searc
         <label htmlFor="photos">사진 (최대 {MAX_PHOTOS}장, 포장·라벨 사진이 있으면 꼭 넣어 주세요)</label>
         <input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required />
         <label htmlFor="note">어떤 상품이에요?</label>
-        <textarea id="note" name="note" required maxLength={2000}
+        <textarea id="note" name="note" maxLength={2000}
           placeholder="예: 영동 캠벨포도 2kg, 공급사가 당도 보장, 산지에서 바로 보냄" />
+        <label htmlFor="doc">공급사 문구 파일 (hwp·txt, 있으면)</label>
+        <input id="doc" name="doc" type="file" accept=".hwp,.txt,text/plain" />
         <div className="grid2">
           <div><label htmlFor="ptitle">상품명 (안 적어도 돼요)</label><input id="ptitle" name="title" maxLength={300} /></div>
           <div><label htmlFor="pprice">테무 판매가 (원)</label><input id="pprice" name="price" inputMode="numeric" /></div>
