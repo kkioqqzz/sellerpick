@@ -1,8 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { FONT_IDS, FONTS, PALETTE_IDS, PALETTES, type BlockId } from "./detail-design";
-import { checkDetail, issueNotes } from "./detail-check";
+import { BLOCK_IDS, FONT_IDS, FONTS, PALETTE_IDS, PALETTES, type BlockId, type FontId, type PaletteId } from "./detail-design";
+import { TYPE_RULES, checkDetail, issueNotes } from "./detail-check";
 import { SHOT_RECIPE_IDS, SHOT_RECIPES } from "./staging";
 import { isPhotoPath, photoData } from "./photos";
 
@@ -32,8 +32,15 @@ export const DetailPage = z.object({
     kind: z.enum(PHOTO_KINDS).describe("누끼(흰 배경 상품만), 현장(밭·농장·매장), 구성(받는 것 전부), 라벨(포장 글자·성분표), 단면(자른 속), 사용(먹는·쓰는 장면)"),
     shows: z.string().describe("무엇이 보이는지 한 줄: 상품·색·모양·개수, 크기를 짐작할 단서"),
     text: z.string().nullable().describe("사진에 찍힌 글자 그대로(포장·라벨·성분표·스티커). 없거나 읽기 어려우면 null, 짐작해서 채우지 않는다"),
+    stamped: z.boolean().describe("다른 가게 이름·워터마크·로고가 박혔거나, 큰 글자가 박힌 상세페이지 캡처(통이미지)면 true. 이런 사진은 상세에 쓰지 않는다"),
   })).describe("가장 먼저 채운다: 첨부 사진마다 한 줄. 사진이 없으면 빈 배열"),
+  conflicts: z.array(z.object({
+    what: z.string().describe("무엇이 어긋나는지 (예: 성분 함량 순서)"),
+    a: z.string().describe("한쪽 원본에 적힌 것과 그 출처 (예: 전성분표: 티트리 먼저)"),
+    b: z.string().describe("다른 쪽 원본에 적힌 것과 그 출처 (예: 설명 Point 1: 병풀 먼저)"),
+  })).describe("원본 자료끼리 서로 어긋나는 곳(설명·사진 글자·성분표·사양표 사이의 숫자·순서·구성 차이). 어긋난 사실은 상세에 쓰지 않는다. 없으면 빈 배열"),
   productType: z.enum(keys(PRODUCT_TYPES)),
+  concept: z.string().describe("이 안의 이름 6~10자 (예: 물빠짐 해결형)"),
   palette: z.enum(PALETTE_IDS).describe("상품 사진의 대표색에 가장 가까운 색조합"),
   font: z.enum(FONT_IDS).describe("제목 글꼴: 상품 주제에 맞는 것"),
   hook: z.object({
@@ -50,6 +57,11 @@ export const DetailPage = z.object({
     imageIndex: Img.describe("첫 화면 사진: 흰 배경 누끼컷보다 실제 현장(밭·농장·쓰는 장면)에서 찍은 사진"),
   }),
   forWhom: z.array(z.string()).describe("이런 분께 추천해요: 고객이 실제로 겪는 상황 3줄"),
+  myth: z.object({
+    q: z.string().describe("흔한 오해를 묻는 큰 줄 (예: '포도는 다 같다고 생각하셨나요?')"),
+    wrong: z.string().describe("흔히 하는 생각 한 줄"),
+    right: z.string().describe("원본 근거로 바로잡은 한 줄"),
+  }).nullable().describe("오해 바로잡기 카드: 고객이 흔히 오해하는 점을 원본 근거로 바로잡을 수 있을 때만. 아니면 null"),
   points: z.array(z.object({
     kicker: z.string().nullable().describe("제목 위 작은 줄: 근거를 담은 꾸밈 구절 10~15자 (예: '마블링과 육질이 피어낸'). 없으면 null"),
     title: z.string().describe("큰 제목: 명사로 끝나는 10자 안팎, 고객이 알아듣는 말 (예: '갈비의 꽃, 6~8번대 갈비')"),
@@ -72,7 +84,8 @@ export const DetailPage = z.object({
   }).nullable().describe("원본으로 확인되는 차이가 2개 이상일 때만, 아니면 null"),
   inBox: z.array(z.string()).describe("받는 구성품, 원본 그대로. 모르면 빈 배열"),
   inBoxImageIndex: Img,
-  howto: z.array(z.string()).describe("쓰는 순서 2~4단계. 원본에 없으면 빈 배열"),
+  howto: z.array(z.string()).describe("쓰는 순서·즐기는 법 2~4단계. 원본에 없으면 빈 배열"),
+  howtoImages: z.array(Img).describe("howto 단계마다 그 장면이 보이는 사진 번호(같은 길이), 없으면 null"),
   spec: z.array(z.object({ label: z.string(), value: z.string() })).describe("상품 정보 표: 원본에 있는 것만"),
   faq: z.array(z.object({ q: z.string(), a: z.string() })).describe("살까 말까 할 때 묻는 질문 2~3개, 원본으로 답할 수 있는 것만"),
   goodsName: z.string().describe("테무 상품명: 검색어를 앞에, 과장·특수문자 없이 60자 안팎"),
@@ -81,16 +94,35 @@ export const DetailPage = z.object({
   searchKeywords: z.array(z.string()).describe("고객이 검색할 만한 키워드 5~10개"),
   shots: z.array(z.object({
     block: z.enum(["hero", "points", "scenes", "highlight", "inBox", "howto"]).describe("이 사진이 들어갈 섹션"),
-    index: z.number().int().nullable().describe("points면 몇 번째 POINT인지(0부터), 아니면 null"),
+    index: z.number().int().nullable().describe("points·howto면 몇 번째인지(0부터), 아니면 null"),
     recipe: z.enum(SHOT_RECIPE_IDS),
     subject: z.string().describe("영어 한 줄: 상품을 원본 사실대로 묘사 (색·모양·담긴 모습). 브랜드·글자 없이"),
     props: z.string().describe("영어로 소품 2~3개, 상품과 어울리고 원본과 어긋나지 않는 것"),
   })).describe("Higgsfield로 만들 연출 컷 3~5장. 셀러 사진이 이미 그 장면을 보여 주는 섹션은 빼고, 원본 사진이 없으면 빈 배열"),
   checkBeforeUpload: z.array(z.string()).describe("셀러가 올리기 전에 확인할 것. 없으면 빈 배열"),
+  alts: z.array(z.object({
+    name: z.string().describe("안 이름 6~10자"),
+    hook: z.object({ structure: z.enum(keys(HOOKS)), why: z.string() }),
+    hero: z.object({ label: z.string(), kicker: z.string().nullable(), headline: z.string(), emphasis: z.string().nullable() }),
+    palette: z.enum(PALETTE_IDS),
+    font: z.enum(FONT_IDS),
+    order: z.array(z.enum(BLOCK_IDS as [BlockId, ...BlockId[]])).describe("이 안에서 보여 줄 섹션 순서, hero가 맨 앞"),
+  })).describe("콘셉트가 다른 다른 안 2개: 같은 사실로 살 사람·첫 화면·색·글꼴·섹션 순서만 바꾼다"),
 });
 export type DetailPage = z.infer<typeof DetailPage>;
-/** 저장되는 상세페이지: AI가 만든 내용 + 셀러가 정한 섹션 순서(숨긴 섹션은 빠짐). */
-export type Detail = DetailPage & { order?: BlockId[] };
+
+export type Colors = { bg: string; main: string; point: string; ink: string };
+/** 섹션 위 큰 영문 제목(레퍼런스가 브랜드 미니멀형일 때). points는 index로 몇 번째인지. */
+export type EnTitle = { block: BlockId; index: number | null; text: string };
+/** 1·2·3안 하나: 같은 내용에서 첫 화면·색·글꼴·섹션 순서만 다르다. */
+export type Concept = {
+  name: string; hook: DetailPage["hook"]; hero: Pick<DetailPage["hero"], "label" | "kicker" | "headline" | "emphasis">;
+  palette: PaletteId; font: FontId; order?: BlockId[]; colors?: Colors | null; en?: EnTitle[] | null;
+};
+/** 저장되는 상세페이지: AI가 만든 내용 + 셀러가 정한 섹션 순서(숨긴 섹션은 빠짐) + 안 목록. 예전 것엔 새 칸이 없을 수 있다. */
+export type Detail = Omit<DetailPage, "alts" | "concept" | "myth" | "howtoImages" | "conflicts"> & Partial<Pick<DetailPage, "myth" | "howtoImages" | "conflicts">> & {
+  order?: BlockId[]; concepts?: Concept[]; active?: number; colors?: Colors | null; en?: EnTitle[] | null;
+};
 
 const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자이너다. 위탁판매 셀러가 넘긴 공급사 상품 정보로 테무 한국 고객용 상세페이지를 짠다. 예쁘게 꾸미기 전에 고객 질문에 먼저 답한다.
 
@@ -112,6 +144,17 @@ const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자�
 - 고객을 붙잡는 장치는 원본 근거가 있을 때 하나씩만 쓴다: 흔한 오해를 묻고 답하기("~ 다 같다고 생각하셨나요?"), 불편 끊기("~은 이제 그만"), 생활 단위로 바꾼 숫자("한 송이에 ~알"), 이어 온 햇수("~년째"), 남다른 이유를 묻고 POINT로 답하기, 넣지 않은 것 묶음("3無").
 - 연출 컷(shots)은 셀러 사진만으로 부족한 섹션에 3~5장 계획한다. 첫 화면은 밝은 색조합이면 heroBright, 어두운 색조합이면 heroDark. 식품 POINT는 맛이면 cutMacro, 산지면 origin, 신선이면 fresh. 즐기는 법은 table·handHeld, 선물 구성은 gift. 사진에 글자를 넣지 않고, 원본에 없는 구성·크기·색을 만들지 않는다. 컷 종류: ${Object.entries(SHOT_RECIPES).map(([k, v]) => `${k}(${v.name})`).join(", ")}
 - 사진 번호(imageIndex)는 그 섹션 내용이 실제로 보이는 사진만 고른다. 같은 사진을 여러 번 쓰지 않는다.
+- 즐기는 법·쓰는 법(howto)은 단계마다 장면 사진을 붙인다(howtoImages). 맞는 사진이 없으면 그 단계 연출 컷(shots, block howto, index 단계 번호)을 table·handHeld로 계획한다.
+- 오해 바로잡기(myth)는 고객이 흔히 오해하는 점이 있고 원본으로 바로잡을 수 있을 때 하나만.
+
+1·2·3안
+- 지금 짠 안의 이름을 concept에, 콘셉트가 확실히 다른 안 2개를 alts에 둔다(예: 문제 해결형, 감성 장면형, 실속 구성형, 브랜드 미니멀형). 셀러가 탭으로 나란히 비교한다.
+- 세 안은 같은 사실만 쓴다. 살 사람, 첫 화면 여는 법·문구, 색조합, 글꼴, 섹션 순서가 달라야 한다. 문구도 지키는 것을 그대로 지킨다.
+
+원본 자료 다루기
+- 다른 가게 이름·워터마크·로고가 박힌 사진, 큰 글자가 박힌 상세 캡처(통이미지)는 photos에 stamped로 표시하고 어느 섹션에도 쓰지 않는다. 그 안의 글자는 원본 자료로 읽는다.
+- 원본끼리 어긋나는 곳(설명과 성분표의 함량 순서, 사진 라벨과 설명의 중량, 사양표끼리 다른 크기)은 conflicts에 적고, 그 사실은 상세에 쓰지 않는다.
+- 원본 성분표에 있는 것을 "~ 없이", "무첨가"라고 쓰지 않는다.
 
 사진 몇 장과 짧은 설명뿐일 때
 - 글을 쓰기 전에 사진부터 읽는다(photos). 사진에 찍힌 글자(포장·라벨·성분표)는 설명과 같은 원본이다. 상품명·산지·중량·구성은 라벨과 포장에서 먼저 찾는다.
@@ -127,6 +170,7 @@ const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자�
 - 공급사 문구를 베끼지 말고 새로 쓴다. 다른 브랜드 이름·상표를 쓰지 않는다.
 - 해요체, 짧은 문장. 이모지와 과장(최고, 완벽, 압도적 등)은 쓰지 않는다.
 - 상품 종류(productType)별로 checkBeforeUpload에 챙길 것: 유아용품은 KC 인증번호·사용 연령, 반려동물은 급여 대상·성분, 화장품은 기능성 표현(미백·주름·자외선)은 심사받은 것만이고 치료·재생 같은 의약품 표현 금지, 건강기능식품은 질병 예방·치료 표현 금지와 기능성 문구 원본 그대로, 신선식품은 원산지·보관법, 가공식품은 원재료·알레르기·소비기한, 침구·의류는 소재·세탁법·사이즈표, 신발은 mm 사이즈·발볼, 가전은 KC 전기·전파 인증과 정격 전압, 가구는 크기·조립 여부, 주방용품은 식품용 표시·소재, 브랜드 재판매는 정품 증빙.
+- 업종별로 원본에 있어도 쓰지 않는 말: ${Object.entries(TYPE_RULES).map(([t, rs]) => `${PRODUCT_TYPES[t as keyof typeof PRODUCT_TYPES]}(${rs!.filter((r) => r.ban).flatMap((r) => r.words).join("·") || "없음"})`).join(", ")}. 화장품은 '건조함 케어·촉촉하게·진정 케어'처럼 쓰고, 기능성(미백·주름·자외선)은 원본에 심사 근거가 있을 때만.
 - 색조합(palette)은 상품 사진의 대표색에 가장 가까운 것. 과일·채소·신선식품은 밝은 바탕에 진한 과일 색 글자가 기본이다(자색 과일이면 lilac). 어두운 색조합(grape, char)은 사진 자체가 어둡고 진한 연출 컷(검은 배경 과일 선물, 뚝배기 국물, 고기)일 때만 고른다: ${Object.entries(PALETTES).map(([k, v]) => `${k}=${v.name}(${v.fit})`).join(", ")}
 - 제목 글꼴(font)은 상품 주제에 맞춘다(첫 줄·소제목·큰 숫자에만 쓰인다): ${Object.entries(FONTS).map(([k, v]) => `${k}=${v.name}(${v.fit})`).join(", ")}
 - 테무 칸: goodsName은 검색어를 앞에, bulletPoints는 3~5개, description은 2000자 이내 일반 글.`;
@@ -192,28 +236,167 @@ const reviseTask = (current: DetailPage, instruction: string) =>
 
 /** 근거 없는 표현이 남았으면 한 번만 스스로 고치고, 그래도 남은 건 셀러 확인 목록에 올린다. */
 async function checked(p: GenerateInput, d: DetailPage): Promise<DetailPage> {
-  let issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d));
+  let issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d), d.productType);
   if (issues.length) {
     const list = issues.map((i) => `- ${i.path}: "${i.text}" (${i.why})`).join("\n");
-    d = await ask(p, reviseTask(d, `아래 표현은 원본에 근거가 없거나 과장이에요. 빼거나 원본에 있는 말로 바꿔 주세요.\n${list}`), "low");
-    issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d));
+    d = await ask(p, reviseTask(d, `아래 표현은 원본에 근거가 없거나, 과장이거나, 업종상 쓸 수 없어요. 빼거나 원본에 있는 말로 바꿔 주세요.\n${list}`), "low");
+    issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d), d.productType);
   }
   return { ...d, checkBeforeUpload: [...new Set([...d.checkBeforeUpload, ...issueNotes(issues)])] };
 }
 
-export async function generateDetailPage(p: GenerateInput): Promise<DetailPage> {
-  return checked(p, await ask(p, "위 상품으로 상세페이지를 짜 주세요.", "medium"));
+// 코드가 붙이는 확인 메모. 다시 고칠 때는 지우고 새로 붙인다.
+const AUTO_NOTES = ["근거 확인:", "쓸 수 없는 표현:", "원본끼리 달라요:", "워터마크·글자 박힌 사진", "폰에서 "];
+const isAutoNote = (c: string) => AUTO_NOTES.some((x) => c.startsWith(x));
+
+// 첫 화면 큰 줄(88px, 폭 748px)은 한 줄에 한글 9자쯤 들어간다. 넘으면 폰에서도 줄이 더 접힌다.
+const HEADLINE_LINE = 10;
+/** 폰 폭에서 읽기 어려운 곳: 첫 화면 큰 줄이 한 줄에 너무 길거나 3줄이 넘는 것. */
+export function phoneNotes(d: Pick<Detail, "hero">): string[] {
+  const lines = d.hero.headline.split("\n");
+  const long = lines.filter((l) => l.replace(/\s/g, "").length > HEADLINE_LINE);
+  if (!long.length && lines.length <= 2) return [];
+  return [`폰에서 첫 화면 큰 줄이 3줄 넘게 접혀요("${long[0] ?? lines[2]}"). 한 줄에 9자 안팎, 2줄까지가 잘 읽혀요`];
 }
 
-/** 셀러가 말로 고쳐 달라고 한 것을 반영한다. 섹션 순서는 셀러가 정한 그대로 둔다. */
+/** 워터마크·글자 박힌 사진을 어느 섹션에도 쓰지 않게 뗀다. */
+export function dropStamped<T extends Detail | DetailPage>(d: T): T {
+  const bad = new Set((d.photos ?? []).filter((x) => x.stamped).map((x) => x.index));
+  if (!bad.size) return d;
+  const ok = (i: number | null) => (i != null && bad.has(i) ? null : i);
+  const note = `워터마크·글자 박힌 사진(${[...bad].map((i) => i + 1).join(", ")}번째)은 상세에서 뺐어요. 깨끗한 사진이 있으면 올려 주세요`;
+  return {
+    ...d,
+    hero: { ...d.hero, imageIndex: ok(d.hero.imageIndex) },
+    points: d.points.map((pt) => ({ ...pt, imageIndex: ok(pt.imageIndex) })),
+    inBoxImageIndex: ok(d.inBoxImageIndex),
+    howtoImages: d.howtoImages?.map(ok),
+    checkBeforeUpload: [...d.checkBeforeUpload.filter((c) => !c.startsWith("워터마크")), note],
+  };
+}
+
+/** 연출 컷 기준으로 넘길 수 있는 셀러 사진(워터마크·통이미지 제외). */
+export const cleanPhotoIndexes = (d: Pick<Detail, "photos">, count: number) =>
+  [...Array(count).keys()].filter((i) => !d.photos?.find((x) => x.index === i)?.stamped);
+
+/** 지금 안의 첫 화면·색·글꼴·순서를 안 하나로 떼어 낸다. */
+export function snapshot(d: Detail, name: string): Concept {
+  const { label, kicker, headline, emphasis } = d.hero;
+  return { name, hook: d.hook, hero: { label, kicker, headline, emphasis }, palette: d.palette, font: d.font, order: d.order, colors: d.colors ?? null, en: d.en ?? null };
+}
+
+/** AI가 준 섹션 순서를 다듬는다: 아는 섹션만 한 번씩, 첫 화면 맨 앞, 배송 안내는 맨 끝. */
+export function cleanOrder(order: readonly string[] | undefined): BlockId[] | undefined {
+  if (!order) return undefined;
+  const ids = [...new Set(order)].filter((b): b is BlockId => (BLOCK_IDS as string[]).includes(b) && b !== "hero" && b !== "notice");
+  return ["hero", ...ids, "notice"];
+}
+
+/** 안 하나를 지금 상세페이지에 입힌다. 내용(POINT·FAQ 등)은 그대로. */
+const wear = (d: Detail, c: Concept): Detail => ({
+  ...d, hook: c.hook, hero: { ...d.hero, ...c.hero }, palette: c.palette, font: c.font,
+  order: c.order, colors: c.colors ?? null, en: c.en ?? null,
+});
+
+/** 1·2·3안 탭 바꾸기: 지금 안(고친 글자 포함)을 제자리에 저장하고 고른 안을 입힌다. */
+export function applyConcept(d: Detail, i: number): Detail {
+  const cs = d.concepts ?? [];
+  const now = d.active ?? 0;
+  if (!cs[i] || i === now) return d;
+  const saved = cs.map((c, k) => (k === now ? snapshot(d, c.name) : c));
+  return { ...wear(d, saved[i]), concepts: saved, active: i };
+}
+
+/** 안을 하나 더 붙이고 바로 그 안으로 바꾼다(레퍼런스 사진으로 만든 안 등). 안은 4개까지. */
+export function addConcept(d: Detail, c: Concept): Detail {
+  const base = d.concepts?.length ? d : { ...d, concepts: [snapshot(d, "1안")], active: 0 };
+  const cs = [...base.concepts!, c].slice(-4);
+  return applyConcept({ ...base, concepts: cs, active: Math.min(base.active ?? 0, cs.length - 2) }, cs.length - 1);
+}
+
+/** AI 결과를 저장할 모양으로: 안 목록을 만들고, 사진·어긋남·폰 폭 메모를 붙인다. */
+function finish(d: DetailPage, prev?: Detail): Detail {
+  const { alts, concept, ...rest } = d;
+  let out: Detail = dropStamped({ ...rest, checkBeforeUpload: rest.checkBeforeUpload.filter((c) => !isAutoNote(c) || c.startsWith("근거 확인:") || c.startsWith("쓸 수 없는 표현:")) });
+  if (prev?.concepts?.length) {
+    // 말로 고치기: 다른 안은 그대로 두고 지금 안만 새 결과로
+    const active = prev.active ?? 0;
+    out = { ...out, order: prev.order, colors: prev.colors, en: prev.en, concepts: prev.concepts.map((c, k) => (k === active ? snapshot({ ...out, order: prev.order }, c.name) : c)), active };
+  } else if (prev) {
+    out = { ...out, order: prev.order };
+  } else {
+    out = { ...out, concepts: [snapshot(out, concept), ...alts.map((a) => ({ ...a, order: cleanOrder(a.order) }))], active: 0 };
+  }
+  const notes = [
+    ...(out.conflicts ?? []).map((c) => `원본끼리 달라요: ${c.what} (${c.a} / ${c.b}). 맞는 쪽을 확인해 주세요`),
+    ...phoneNotes(out),
+  ];
+  return { ...out, checkBeforeUpload: [...new Set([...out.checkBeforeUpload, ...notes])] };
+}
+
+export async function generateDetailPage(p: GenerateInput): Promise<Detail> {
+  return finish(await checked(p, await ask(p, "위 상품으로 상세페이지를 짜 주세요.", "medium")));
+}
+
+/** 셀러가 말로 고쳐 달라고 한 것을 반영한다. 섹션 순서와 다른 안은 그대로 둔다. */
 export async function reviseDetailPage(p: GenerateInput, current: Detail, instruction: string): Promise<Detail> {
-  const { order, ...d } = current;
-  const next = await checked(p, await ask(p, reviseTask({ ...d, checkBeforeUpload: d.checkBeforeUpload.filter((c) => !c.startsWith("근거 확인:")) }, instruction), "low"));
-  return order ? { ...next, order } : next;
+  const { order, concepts, active, colors, en, ...d } = current;
+  const now = { ...d, concept: concepts?.[active ?? 0]?.name ?? "1안", alts: [], myth: d.myth ?? null, howtoImages: d.howtoImages ?? [], conflicts: d.conflicts ?? [],
+    checkBeforeUpload: d.checkBeforeUpload.filter((c) => !isAutoNote(c)) };
+  return finish(await checked(p, await ask(p, reviseTask(now, instruction), "low")), current);
 }
 
-// 지금 화면에 사진 자리가 있는 섹션. scenes·highlight·howto 컷은 화면에 자리가 생기면 연다.
-export const SHOT_PLACES = ["hero", "points", "inBox"] as const;
+/** 레퍼런스 사진(셀러가 좋다고 고른 남의 상세페이지 화면) 한 장에서 색·글꼴·분위기만 읽는 형식. 글과 사진은 가져오지 않는다. */
+const RefStyle = z.object({
+  name: z.string().describe("안 이름 6~10자 (예: 브랜드 미니멀형)"),
+  colors: z.object({
+    bg: z.string().regex(/^#[0-9A-Fa-f]{6}$/).describe("넓은 바탕색"), main: z.string().regex(/^#[0-9A-Fa-f]{6}$/).describe("제목·띠 색"),
+    point: z.string().regex(/^#[0-9A-Fa-f]{6}$/).describe("가격·버튼·배지 색"), ink: z.string().regex(/^#[0-9A-Fa-f]{6}$/).describe("본문 글자색"),
+  }).describe("레퍼런스에서 뽑은 색. 글자 번짐·사진 속 색이 아니라 디자인에 쓴 색"),
+  palette: z.enum(PALETTE_IDS).describe("레퍼런스 색에 가장 가까운 기본 색조합"),
+  font: z.enum(FONT_IDS).describe("레퍼런스 제목 글꼴에 가장 가까운 것"),
+  englishTitles: z.boolean().describe("레퍼런스가 섹션마다 큰 영문 제목을 쓰면 true"),
+  hook: z.object({ structure: z.enum(keys(HOOKS)), why: z.string() }),
+  hero: z.object({ label: z.string(), kicker: z.string().nullable(), headline: z.string(), emphasis: z.string().nullable() })
+    .describe("레퍼런스 말투에 맞춘 첫 화면. 사실은 지금 상세페이지에 있는 것만"),
+  en: z.array(z.object({ block: z.enum(BLOCK_IDS as [BlockId, ...BlockId[]]), index: z.number().int().nullable(), text: z.string().describe("영문 대문자 1~3단어, 이 상품 사실에서 (예: 45° DRAIN)") }))
+    .describe("englishTitles면 섹션마다(POINT는 index별) 큰 영문 제목, 아니면 빈 배열"),
+  order: z.array(z.enum(BLOCK_IDS as [BlockId, ...BlockId[]])).describe("레퍼런스 흐름에 맞춘 섹션 순서, hero가 맨 앞"),
+});
+
+/** 레퍼런스 사진 한 장으로 안을 하나 더 만든다. */
+export async function referenceConcept(p: GenerateInput, current: Detail, reference: Buffer): Promise<Concept> {
+  const { concepts, ...d } = current;
+  const res = await client.beta.messages.parse({
+    model: "claude-opus-5-5",
+    max_tokens: 6000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "low", format: betaZodOutputFormat(RefStyle) },
+    system: `${SYSTEM}\n\n레퍼런스 안\n- 첨부한 사진은 셀러가 좋다고 고른 다른 상세페이지 화면이다. 색·글꼴 느낌·여백·제목 방식만 가져오고, 그 안의 글·사진·브랜드 이름은 가져오지 않는다.\n- 문구는 지금 상세페이지의 사실로만 새로 쓴다.`,
+    messages: [{
+      role: "user",
+      content: [
+        { type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: reference.toString("base64") } },
+        { type: "text" as const, text: `지금 상세페이지(JSON):\n${JSON.stringify({ ...d, photos: undefined, shots: undefined })}\n\n이 레퍼런스 느낌으로 안을 하나 더 만들어 주세요.` },
+      ],
+    }],
+  }).catch((e) => {
+    if (e instanceof Anthropic.AuthenticationError || (e instanceof Error && /apiKey|authToken/.test(e.message)))
+      throw new Error("AI 연결 설정이 아직 안 돼 있어요. 운영자에게 알려 주세요.");
+    throw e;
+  });
+  const r = res.parsed_output;
+  if (!r) throw new Error("레퍼런스를 읽지 못했어요");
+  const c: Concept = { name: r.name, hook: r.hook, hero: r.hero, palette: r.palette, font: r.font, order: cleanOrder(r.order), colors: r.colors, en: r.englishTitles ? r.en : null };
+  // 레퍼런스 안 문구도 같은 검사를 거친다(고치지는 않고 셀러에게 알림)
+  const issues = checkDetail({ hero: c.hero, en: c.en }, sourceWithPhotos(sourceOf(p), current), current.productType);
+  if (issues.length) throw new Error(`레퍼런스 안 문구에 근거 없는 표현이 있어 다시 만들어 주세요: ${issueNotes(issues)[0]}`);
+  return c;
+}
+
+// 지금 화면에 사진 자리가 있는 섹션. scenes·highlight 컷은 화면에 자리가 생기면 연다.
+export const SHOT_PLACES = ["hero", "points", "inBox", "howto"] as const;
 export type PlannedShot = DetailPage["shots"][number];
 
 /** 만든 연출 컷(사진 번호 i)을 계획한 섹션에 걸고, 계획 목록에서 뺀다. */
@@ -222,6 +405,10 @@ export function placeShot(d: Detail, s: PlannedShot, i: number): Detail {
   const next: Detail = { ...d, shots: d.shots.filter((x) => JSON.stringify(x) !== key) };
   if (s.block === "hero") return { ...next, hero: { ...d.hero, imageIndex: i } };
   if (s.block === "inBox") return { ...next, inBoxImageIndex: i };
+  if (s.block === "howto") {
+    const k = s.index != null && d.howto[s.index] != null ? s.index : d.howto.findIndex((_, j) => d.howtoImages?.[j] == null);
+    if (k >= 0) return { ...next, howtoImages: d.howto.map((_, j) => (j === k ? i : d.howtoImages?.[j] ?? null)) };
+  }
   if (s.block === "points") {
     const k = s.index != null && d.points[s.index] ? s.index : d.points.findIndex((pt) => pt.imageIndex == null);
     if (k >= 0) return { ...next, points: d.points.map((pt, j) => (j === k ? { ...pt, imageIndex: i } : pt)) };

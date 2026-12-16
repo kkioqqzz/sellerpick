@@ -5,6 +5,7 @@ import "@fontsource/jua/400.css";
 import "@fontsource/do-hyeon/400.css";
 import "@fontsource/gowun-batang/700.css";
 import "@fontsource/nanum-myeongjo/800.css";
+import "@fontsource/poppins/700.css"; // 레퍼런스 안의 큰 영문 제목
 import type { ReactNode } from "react";
 import { IconSprite } from "@/components/icons";
 

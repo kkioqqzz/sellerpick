@@ -1,5 +1,5 @@
 // 상세페이지 디자인 규칙: 화면에도 쓰고 서버에서도 쓰는 값만 둔다 (AI SDK를 끌어오지 않게 따로 뺐다).
-import type { Detail } from "./detail-page";
+import type { Colors, Detail } from "./detail-page";
 
 // 색은 4가지 역할: 바탕(넓게 60%) · 메인(제목·띠 30%) · 포인트(가격·버튼·배지 하나 10%) · 글자.
 export const PALETTES = {
@@ -42,7 +42,7 @@ export function fontVars(id: FontId | undefined): Record<string, string> {
 
 // 고객이 궁금해하는 순서: 내 얘기인가 → 뭐가 좋아지나 → 얼마나 → 왜 이거 → 뭐가 오나 → 어떻게 쓰나 → 망설임 풀기.
 export const BLOCKS = {
-  hero: "첫 화면", forWhom: "이런 분께", points: "좋은 점", scenes: "숫자를 장면으로", highlight: "주인공 하나",
+  hero: "첫 화면", forWhom: "이런 분께", myth: "오해 바로잡기", points: "좋은 점", scenes: "숫자를 장면으로", highlight: "주인공 하나",
   compare: "비교표", inBox: "받는 구성", howto: "쓰는 법", spec: "상품 정보", faq: "자주 묻는 질문", notice: "배송·교환 안내",
 } as const;
 export type BlockId = keyof typeof BLOCKS;
@@ -61,8 +61,10 @@ export const contrast = (a: string, b: string) => {
 export const onColor = (hex: string) => (contrast(hex, "#111111") >= contrast(hex, "#FFFFFF") ? "#111111" : "#FFFFFF");
 
 /** 상세페이지에 쓰는 CSS 색 변수. 메인 색이 바탕에서 안 읽히면(예: 노랑) 강조 글자는 포인트나 글자색으로 바꾼다. */
-export function paletteVars(id: PaletteId): Record<string, string> {
-  const c = PALETTES[id] ?? PALETTES.plain;
+export function paletteVars(id: PaletteId, colors?: Colors | null): Record<string, string> {
+  const base = PALETTES[id] ?? PALETTES.plain;
+  // 레퍼런스에서 뽑은 색: 본문 글자가 바탕에서 안 읽히면 검정·흰색 중 읽히는 쪽으로
+  const c = colors ? { ...colors, ink: contrast(colors.ink, colors.bg) >= 4.5 ? colors.ink : onColor(colors.bg) } : base;
   const light = onColor(c.bg) === "#111111";
   const accent = contrast(c.main, c.bg) >= 3 ? c.main : contrast(c.point, c.bg) >= 3 ? c.point : c.ink;
   return {
@@ -94,12 +96,17 @@ export function setTextAt<T extends object>(obj: T, path: string, value: string)
 
 /** 지금 보여 줄 섹션: 셀러가 정한 순서대로, 내용이 있는 것만. */
 export function shownBlocks(d: Detail, hasNotice: boolean): BlockId[] {
+  return orderOf(d).filter((b) => hasBlock(d, b, hasNotice));
+}
+
+/** 그 섹션에 보여 줄 내용이 있는지. */
+export function hasBlock(d: Detail, b: BlockId, hasNotice: boolean): boolean {
   const has: Record<BlockId, boolean> = {
-    hero: true, forWhom: d.forWhom.length > 0, points: d.points.length > 0, scenes: d.scenes.length > 0, highlight: !!d.highlight,
+    hero: true, forWhom: d.forWhom.length > 0, myth: !!d.myth, points: d.points.length > 0, scenes: d.scenes.length > 0, highlight: !!d.highlight,
     compare: !!d.compare && d.compare.rows.length > 0, inBox: d.inBox.length > 0, howto: d.howto.length > 0,
     spec: d.spec.length > 0, faq: d.faq.length > 0, notice: hasNotice,
   };
-  return orderOf(d).filter((b) => has[b]);
+  return has[b];
 }
 
 export const orderOf = (d: { order?: BlockId[] }): BlockId[] => d.order ?? BLOCK_IDS;

@@ -10,6 +10,7 @@ const SLICE = 2000; // 한 장 높이. 긴 이미지를 못 올리는 곳이 많
 export function DetailStudio({ productId, fileName, children }: { productId: string; fileName: string; children: ReactNode }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
+  const [phone, setPhone] = useState(false);
   const [width, setWidth] = useState<number>(860);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +55,38 @@ export function DetailStudio({ productId, fileName, children }: { productId: str
     if (!n.dataset.path) return;
     if (e.key === "Escape") { n.innerText = n.dataset.orig ?? ""; n.blur(); }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); n.blur(); }
+  };
+
+  /** 원래 크기(860px)로 펼친 채 fn을 돌리고 다시 줄인다. */
+  async function atFullSize(fn: (page: HTMLElement) => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    setEditing(false);
+    const el = wrap.current!;
+    el.classList.remove("editing");
+    const page = el.querySelector<HTMLElement>(".dp")!;
+    const zoom = page.style.zoom;
+    exporting.current = true;
+    page.style.zoom = "1";
+    try {
+      await document.fonts.ready;
+      await fn(page);
+    } catch (e) {
+      console.error(e);
+      setError("파일로 만들지 못했어요. 잠시 후 다시 해 주세요.");
+    } finally {
+      page.style.zoom = zoom;
+      exporting.current = false;
+      setBusy(false);
+    }
+  }
+
+  const editable = (kind: string) => {
+    if (!kind) return;
+    void atFullSize(async (page) => {
+      const m = await import("@/lib/detail-export");
+      await (kind === "pptx" ? m.exportPptx : m.exportHtml)(page, fileName);
+    });
   };
 
   async function download() {
@@ -103,7 +136,13 @@ export function DetailStudio({ productId, fileName, children }: { productId: str
         <button type="button" className="btn sm" aria-pressed={editing} onClick={() => setEditing(!editing)}>
           {editing ? "고치기 끝" : "글자·섹션 고치기"}
         </button>
+        <button type="button" className="btn sm" aria-pressed={phone} onClick={() => setPhone(!phone)}>{phone ? "원래 폭" : "폰 폭으로 보기"}</button>
         <span className="grow" />
+        <select aria-label="수정용 파일로 받기" value="" disabled={busy} onChange={(e) => editable(e.target.value)}>
+          <option value="">수정용 파일로 받기</option>
+          <option value="pptx">파워포인트 (.pptx)</option>
+          <option value="html">글자 고치기 HTML</option>
+        </select>
         <select aria-label="이미지 폭" value={width} onChange={(e) => setWidth(Number(e.target.value))}>
           {WIDTHS.map(([w, label]) => <option key={w} value={w}>{label}</option>)}
         </select>
@@ -111,7 +150,7 @@ export function DetailStudio({ productId, fileName, children }: { productId: str
       </div>
       {editing && <p className="hint" style={{ margin: "0 0 12px" }}>글자를 누르면 바로 고쳐져요. Enter로 저장, Esc로 취소. 섹션 오른쪽 위에서 순서를 바꾸거나 숨길 수 있어요.</p>}
       {error && <div className="alert" role="alert">{error}</div>}
-      <div ref={wrap} className={`dpwrap${editing ? " editing" : ""}`} onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown}>
+      <div ref={wrap} className={`dpwrap${editing ? " editing" : ""}${phone ? " phone" : ""}`} onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown}>
         {children}
       </div>
     </>

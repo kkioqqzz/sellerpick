@@ -9,7 +9,8 @@ import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
 import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
 import { withSeller } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
-import type { Detail } from "@/lib/detail-page";
+import { applyConcept, type Detail } from "@/lib/detail-page";
+import { readDocText } from "@/lib/doc-text";
 import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
 import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
@@ -17,7 +18,7 @@ import {
   approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
 } from "@/lib/orders";
 import {
-  changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, reviseDetail, savePitch, updateProduct,
+  changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, referenceDetail, reviseDetail, savePitch, updateProduct,
   uploadToTemu, type ProductFields,
 } from "@/lib/products";
 
@@ -100,8 +101,11 @@ export async function createFromPhotosAction(f: FormData) {
     const files = f.getAll("photos").filter((x): x is File => x instanceof File && x.size > 0);
     if (!files.length) throw new Error("사진을 한 장 이상 올려 주세요");
     if (files.length > MAX_PHOTOS) throw new Error(`사진은 ${MAX_PHOTOS}장까지 올릴 수 있어요`);
-    const note = str(f, "note").slice(0, 2000);
-    if (!note) throw new Error("어떤 상품인지 짧게 적어 주세요");
+    // 공급사가 준 문구 파일(hwp·txt)이 있으면 설명 뒤에 붙인다
+    const doc = f.get("doc");
+    const docText = doc instanceof File && doc.size ? await readDocText(doc.name, Buffer.from(await doc.arrayBuffer())) : "";
+    const note = [str(f, "note"), docText].filter(Boolean).join("\n\n").slice(0, 8000);
+    if (!note) throw new Error("어떤 상품인지 짧게 적거나 문구 파일을 올려 주세요");
     const id = await createFromPhotos(s.id, {
       photos: await Promise.all(files.map(async (x) => Buffer.from(await x.arrayBuffer()))),
       note, title: str(f, "title").slice(0, 300), priceKrw: int(f, "price"),
@@ -177,7 +181,7 @@ export async function paletteAction(id: string, palette: string) {
   const s = await requireSeller();
   await inPlace(`/products/${id}`, async () => {
     if (!Object.hasOwn(PALETTES, palette)) throw new Error("없는 색조합이에요");
-    await changeDetail(s.id, id, (d) => ({ ...d, palette: palette as Detail["palette"] }));
+    await changeDetail(s.id, id, (d) => ({ ...d, palette: palette as Detail["palette"], colors: null })); // 레퍼런스 색은 풀고 고른 색조합으로
   });
 }
 
@@ -186,6 +190,25 @@ export async function fontAction(id: string, font: string) {
   await inPlace(`/products/${id}`, async () => {
     if (!Object.hasOwn(FONTS, font)) throw new Error("없는 글꼴이에요");
     await changeDetail(s.id, id, (d) => ({ ...d, font: font as Detail["font"] }));
+  });
+}
+
+/** 1·2·3안 탭 바꾸기 (AI 없이, 크레딧 없음). */
+export async function conceptAction(id: string, i: number) {
+  const s = await requireSeller();
+  await inPlace(`/products/${id}`, async () => {
+    await changeDetail(s.id, id, (d) => applyConcept(d, i));
+  });
+}
+
+/** 레퍼런스 사진 한 장 → 그 느낌의 안을 하나 더 만든다. */
+export async function referenceAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/products/${id}`, async () => {
+    const file = f.get("reference");
+    if (!(file instanceof File) || !file.size) throw new Error("레퍼런스 사진을 한 장 골라 주세요");
+    await referenceDetail(s.id, id, Buffer.from(await file.arrayBuffer()));
+    return `/products/${id}?referenced=1`;
   });
 }
 
@@ -198,7 +221,7 @@ export async function blockAction(id: string, block: string, op: "up" | "down" |
   });
 }
 
-const EDITABLE = /^(?:hero|forWhom|points|scenes|highlight|compare|inBox|howto|spec|faq)\./;
+const EDITABLE = /^(?:hero|forWhom|myth|points|scenes|highlight|compare|inBox|howto|spec|faq)\./;
 
 /** 미리보기에서 글자를 눌러 고친 것을 저장한다 (화면에서 바로 부름, 실패하면 이유를 돌려줌). */
 export async function editTextAction(id: string, path: string, value: string): Promise<string | null> {

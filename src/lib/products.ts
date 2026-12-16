@@ -1,7 +1,7 @@
 import { sql, withSeller, type Tx } from "./db";
 import { decrypt } from "./crypto";
 import { grant, spend } from "./credits";
-import { SHOT_PLACES, generateDetailPage, placeShot, reviseDetailPage, type Detail } from "./detail-page";
+import { SHOT_PLACES, addConcept, cleanPhotoIndexes, generateDetailPage, placeShot, referenceConcept, reviseDetailPage, type Detail } from "./detail-page";
 import { publicUrl, savePhotos, toJpeg } from "./photos";
 import { safeFetch } from "./safe-fetch";
 import { requestShot, waitShot } from "./staging";
@@ -88,7 +88,9 @@ export async function makeShots(sellerId: string, plan: PlanId, id: string): Pro
   const shots = (p?.detail?.shots ?? []).filter((s) => (SHOT_PLACES as readonly string[]).includes(s.block));
   if (!p?.detail || !shots.length) throw new Error("만들 연출 컷이 없어요");
   if (!p.images.length) throw new Error("연출 컷은 상품 사진이 한 장 이상 있어야 만들어요.");
-  const refs = p.images.slice(0, 3).map(publicUrl);
+  // 워터마크·글자 박힌 사진은 기준으로 넘기지 않는다(새 컷에 그대로 옮겨 그려질 수 있어서)
+  const refs = cleanPhotoIndexes(p.detail, p.images.length).slice(0, 3).map((i) => publicUrl(p.images[i]));
+  if (!refs.length) throw new Error("연출 컷 기준으로 쓸 깨끗한 사진이 없어요(워터마크·글자 박힌 사진만 있어요).");
   const palette = p.detail.palette;
   await withSeller(sellerId, (tx) => spend(tx, sellerId, CREDIT_COST.shot * shots.length, "연출 컷", id));
   const results = await Promise.allSettled(shots.map(async (s) => {
@@ -148,6 +150,22 @@ export async function reviseDetail(sellerId: string, id: string, instruction: st
   try {
     const detail = await reviseDetailPage(input(p), p.detail!, instruction);
     await withSeller(sellerId, (tx) => tx`update products set detail = ${tx.json(detail)}, updated_at = now() where id = ${id}`);
+  } catch (e) {
+    await withSeller(sellerId, (tx) => tx`update products set revisions = revisions - 1 where id = ${id}`);
+    throw e;
+  }
+}
+
+/** 레퍼런스 사진 한 장으로 안을 하나 더 만든다. 말로 고치기 한 번으로 센다. */
+export async function referenceDetail(sellerId: string, id: string, photo: Buffer) {
+  const ref = await toJpeg(photo);
+  const p = await withSeller(sellerId, async (tx) => (await tx<Product[]>`
+    update products set revisions = revisions + 1
+    where id = ${id} and detail is not null and revisions < ${MAX_REVISIONS} and status <> 'uploading' returning *`)[0]);
+  if (!p) throw new Error(`이 상품은 더 고칠 수 없어요 (말로 고치기·레퍼런스 안은 상품당 ${MAX_REVISIONS}번)`);
+  try {
+    const c = await referenceConcept(input(p), p.detail!, ref);
+    await changeDetail(sellerId, id, (d) => addConcept(d, c));
   } catch (e) {
     await withSeller(sellerId, (tx) => tx`update products set revisions = revisions - 1 where id = ${id}`);
     throw e;
