@@ -4,7 +4,7 @@ import { withSeller } from "@/lib/db";
 import { listOrders, sheetGroups, type OrderRow, type SheetGroup } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import {
-  approveOrdersAction, cancelOrderAction, createTestOrderAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
+  cancelOrderAction, createTestOrderAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
   trackingFileAction,
 } from "../../actions";
 import { CopyFields, CopySheet, DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
@@ -74,7 +74,6 @@ export default async function Orders({ searchParams }: { searchParams: Search })
   const manual = orders.filter((o) => o.status === "manual").length;
   const canceled = orders.filter((o) => o.status === "canceled").length;
 
-  const freshCost = fresh.reduce((n, o) => n + (o.cost_krw ?? 0), 0);
 
   return (
     <>
@@ -84,33 +83,11 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           : <form action={createTestOrderAction}><button className="btn sm">테스트 주문 만들기</button></form>}
       </Top>
       <Flash searchParams={searchParams} ok={{
-        synced: "테무 주문을 불러왔어요.", testOrder: "테스트 주문을 만들었어요. 승인해서 발주부터 송장까지 흐름을 확인해 보세요.",
-        approved: "발주했어요. 아래 공급처별 발주서를 보내 주세요.", mailed: "발주서를 메일로 보냈어요.",
+        synced: "테무 주문을 불러왔어요.", testOrder: "테스트 주문을 만들었어요. 공급처별 발주서에 들어갔어요.", mailed: "발주서를 메일로 보냈어요.",
         filed: "송장 파일을 넣고 테무에 등록했어요.", copied: "복사했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급사 화면에 환급 대기로 남아요.",
         tracked: "송장을 넣었어요.", pushed: "테무에 송장을 등록했어요.",
       }} />
       {!live && <p className="hint" style={{ margin: "-8px 0 12px" }}>테무 연결 전이라 테스트 모드예요. 테스트 주문의 송장은 테무로 보내지 않아요.</p>}
-
-      {fresh.length ? (
-        <form action={approveOrdersAction}>
-          <div className="notice bad">
-            <I name="alert" />
-            <span><b>승인 대기 {fresh.length}건{freshCost > 0 && ` · ${won(freshCost)}`}</b><br />승인하면 공급사에 발주가 나가요. 승인 전에는 아무것도 보내지 않아요.</span>
-          </div>
-          <div className="panel">
-            {fresh.map((o) => (
-              <div key={o.id} className="row">
-                <input type="checkbox" className="cb" name="orderId" value={o.id} defaultChecked={!!o.supplier_id} aria-label={`${o.goods_name} 발주`} />
-                <Line o={o} />
-                {!o.supplier_name && <Link className="dot red" href={o.product_id ? `/products/${o.product_id}` : "/products"}>공급사 미정</Link>}
-                <button className="btn link small" formAction={markManualAction.bind(null, o.id)} title="테무에서 직접 처리한 주문은 다시 발주하지 않아요">직접 처리함</button>
-                <button className="btn link small" formAction={cancelOrderAction.bind(null, o.id)}>취소</button>
-              </div>
-            ))}
-          </div>
-          <button className="btn primary block">체크한 주문 발주하기</button>
-        </form>
-      ) : <div className="notice"><I name="check" /><span>승인을 기다리는 새 주문이 없어요.</span></div>}
 
       {groups.length > 0 && (
         <div className="sec">
@@ -121,6 +98,24 @@ export default async function Orders({ searchParams }: { searchParams: Search })
             <span className="t"><b>송장 파일 올리기</b><small className="wrap">공급처가 택배사·송장번호를 채워 보낸 파일을 그대로 올리면 테무까지 한 번에 등록해요. 엑셀·CSV·비밀번호 걸린 엑셀, 공급처 자체 양식도 돼요.</small></span>
             <FilePick label="파일 고르기" />
           </form>
+        </div>
+      )}
+      {!groups.length && !fresh.length && <div className="notice"><I name="check" /><span>지금 보낼 발주서가 없어요. 새 주문이 들어오면 공급처별로 바로 묶여요.</span></div>}
+
+      {fresh.length > 0 && (
+        <div className="sec">
+          <h2>공급처 미정 <small>{fresh.length}건</small></h2>
+          <p className="hint" style={{ margin: "-4px 0 8px" }}>상품에 공급처를 정하면 바로 그 공급처 발주서로 들어가요.</p>
+          <div className="panel">
+            {fresh.map((o) => (
+              <div key={o.id} className="row">
+                <Line o={o} />
+                <Link className="dot red" href={o.product_id ? `/products/${o.product_id}` : "/products"}>공급처 정하기</Link>
+                <form action={markManualAction.bind(null, o.id)}><button className="btn link small" title="직접 처리한 주문은 발주서에 넣지 않아요">직접 처리함</button></form>
+                <form action={cancelOrderAction.bind(null, o.id)}><button className="btn link small">취소</button></form>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

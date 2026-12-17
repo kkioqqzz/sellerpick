@@ -6,7 +6,7 @@ const { sql, withSeller } = await import("@/lib/db");
 const { signUp } = await import("@/lib/auth");
 const { createManual, getProduct } = await import("@/lib/products");
 const { createSupplier, supplierByToken, listSuppliers, linkUrl } = await import("@/lib/suppliers");
-const { applyTrackingFile, approveOrders, createTestOrder, listOrders, markPaid, orderInfo, purchaseSheet, setSheetTemplate, sheetGroups, sheetText, submitTracking, templateFromFile } = await import("@/lib/orders");
+const { applyTrackingFile, approveOrders, createTestOrder, runAutoOrder, listOrders, markPaid, orderInfo, purchaseSheet, setSheetTemplate, sheetGroups, sheetText, submitTracking, templateFromFile } = await import("@/lib/orders");
 const { buildSheet, encodeCp949, readBook, readTable } = await import("@/lib/order-sheet");
 const { maskName, maskPhone } = await import("@/lib/mask");
 
@@ -159,5 +159,23 @@ describe("mask", () => {
     expect(maskName("이산")).toBe("이*");
     expect(maskPhone("+82 10-9876-5432")).toBe("010-****-5432");
     expect(maskPhone("010 9876 5432")).toBe("010-****-5432");
+  });
+});
+
+describe("승인 없이 발주서로", () => {
+  it("공급처가 정해진 새 주문은 바로 발주서에 들어가고, 공급처를 나중에 정해도 넘어간다", async () => {
+    const s = await signUp("noapprove@test.kr", "pw-12345678", "셀러");
+    const sup = await createSupplier(s, { name: "바로공급", connectType: "email", email: "x@example.com", memo: "" });
+    const pid = await createManual(s, { ...base, title: "공급처없음" });
+    await createTestOrder(s, "standard");
+    expect((await listOrders(s))[0]).toMatchObject({ status: "new" });
+    await withSeller(s, (tx) => tx`update products set supplier_id = ${sup} where id = ${pid}`);
+    await runAutoOrder(s, "standard");
+    expect((await listOrders(s))[0]).toMatchObject({ status: "ordered", po_status: "sent" });
+
+    await createManual(s, { ...base, title: "텀블러", supplierId: sup });
+    await createTestOrder(s, "standard");
+    expect((await listOrders(s)).every((o) => o.po_status === "sent")).toBe(true);
+    expect((await sheetGroups(s))[0]).toMatchObject({ fresh: 2 });
   });
 });

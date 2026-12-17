@@ -34,7 +34,7 @@ export default async function Home() {
   const todos: Todo[] = [
     handoffs && { title: "고객 상담 답하기", sub: `${handoffs}건이 셀러님 답을 기다려요`, href: "/cs", cta: "답하기" },
     pushFailed && { title: "송장 다시 등록", sub: `테무에 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인하기" },
-    newOrders && { title: "새 주문 발주", sub: `${newOrders}건이 승인을 기다려요`, href: "/orders", cta: "발주하기" },
+    newOrders && { title: "공급처 정하기", sub: `공급처가 안 정해진 주문 ${newOrders}건`, href: "/orders", cta: "정하기" },
     unsent && { title: "발주서 보내기", sub: `${sheets.filter((g) => g.fresh).map((g) => g.name).join(", ")} · ${unsent}건`, href: "/orders", cta: "보내기" },
     payHolds.length && { title: "보류된 지급 확인", sub: `${payHolds.length}건 · ${payHolds[0].pay_hold_reason}`,
       href: payHolds[0].supplier_id ? `/suppliers/${payHolds[0].supplier_id}` : "/orders", cta: "확인하기" },

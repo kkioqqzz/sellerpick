@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { endSession, logIn, requireAdmin, requireSeller, signUp, startSession } from "@/lib/auth";
+import { hasFeature } from "@/lib/plans";
 import { adminGrantCredits, adminSetPlan } from "@/lib/admin";
 import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
 import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
@@ -17,7 +18,7 @@ import { FIELDS, FORMATS, type Field, type SheetFormat } from "@/lib/order-sheet
 import { PasswordNeeded } from "@/lib/office-crypto";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  applyTrackingFile, approveOrders, cancelOrder, createTestOrder, getSheetTemplate, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  applyTrackingFile, cancelOrder, runAutoOrder, createTestOrder, getSheetTemplate, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
   setSheetTemplate, submitTracking, syncOrders, templateFromFile,
 } from "@/lib/orders";
 import {
@@ -149,6 +150,8 @@ export async function saveProductAction(id: string, f: FormData) {
       };
     }
     await updateProduct(s.id, id, productFields(f), detail);
+    // 공급처를 정하면 기다리던 새 주문이 바로 발주서로 넘어간다.
+    if (hasFeature(s.plan, "approvalOrder")) await runAutoOrder(s.id, s.plan);
     return `/products/${id}?saved=1`;
   });
 }
@@ -309,17 +312,6 @@ export async function syncOrdersAction() {
 export async function createTestOrderAction() {
   const s = await requireSeller();
   await attempt("/orders", async () => { await createTestOrder(s.id, s.plan); return "/orders?testOrder=1"; });
-}
-
-export async function approveOrdersAction(f: FormData) {
-  const s = await requireSeller();
-  await attempt("/orders", async () => {
-    const ids = f.getAll("orderId").map(String);
-    if (!ids.length) throw new Error("발주할 주문을 골라 주세요");
-    const r = await approveOrders(s.id, s.plan, ids);
-    if (r.skipped.length) throw new Error(`${r.sent}건 발주했어요. 공급사가 안 정해진 상품은 건너뛰었어요: ${r.skipped.join(", ")}`);
-    return `/orders?approved=${r.sent}`;
-  });
 }
 
 export async function markManualAction(orderId: string) {

@@ -99,17 +99,25 @@ export async function createTestOrder(sellerId: string, plan: PlanId = "free") {
   await runAutoOrder(sellerId, plan);
 }
 
-/** 자동 발주가 켜져 있으면 조건 맞는 새 주문을 바로 발주한다. */
+/**
+ * 승인 단계 없이 공급처가 정해진 새 주문은 바로 발주로 넘긴다. 셀러는 공급처별 발주서만 받아 보내면 된다.
+ * 자동 발주(믿고 맡기기) 공급처는 메일 공급처면 발주서 메일까지 보낸다.
+ */
 export async function runAutoOrder(sellerId: string, plan: PlanId) {
-  const ids = await autoOrderCandidates(sellerId, plan);
-  return ids.length ? (await approveOrders(sellerId, plan, ids)).sent : 0;
+  const auto = await autoOrderCandidates(sellerId, plan);
+  let sent = auto.length ? (await approveOrders(sellerId, plan, auto, true)).sent : 0;
+  if (!hasFeature(plan, "approvalOrder")) return sent;
+  const rest = await withSeller(sellerId, (tx) => tx`
+    select o.id from orders o join products p on p.id = o.product_id where o.status = 'new' and p.supplier_id is not null`);
+  if (rest.length) sent += (await approveOrders(sellerId, plan, rest.map((r) => r.id as string))).sent;
+  return sent;
 }
 
 /**
  * 승인한 주문을 공급사에 발주한다. 발주는 주문당 하나(order_id 유일)라 두 번 눌러도 한 번만 나간다.
  * 공급사가 정해지지 않은 상품은 건너뛰고 알려 준다.
  */
-export async function approveOrders(sellerId: string, plan: PlanId, orderIds: string[]) {
+export async function approveOrders(sellerId: string, plan: PlanId, orderIds: string[], notify = false) {
   if (!hasFeature(plan, "approvalOrder")) throw new Error("발주는 스탠다드 요금제부터 쓸 수 있어요");
   const sent: string[] = [], skipped: string[] = [];
   await withSeller(sellerId, async (tx) => {
@@ -129,7 +137,7 @@ export async function approveOrders(sellerId: string, plan: PlanId, orderIds: st
   });
   if (sent.length) {
     await autoPay(sellerId, plan, sent);
-    await notifyEmailSuppliers(sellerId, sent).catch((e) => console.error("발주 메일 실패", e));
+    if (notify) await notifyEmailSuppliers(sellerId, sent).catch((e) => console.error("발주 메일 실패", e));
   }
   return { sent: sent.length, skipped };
 }
