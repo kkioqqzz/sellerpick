@@ -48,3 +48,75 @@ export function DownloadSheet({ href, label, primary }: { href: string; label: s
   const router = useRouter();
   return <a className={`btn sm${primary ? " primary" : ""}`} href={href} download onClick={() => setTimeout(() => router.refresh(), 1500)}><I name="download" />{label}</a>;
 }
+
+/** 클립보드에 글 넣기. 사파리는 사용자 동작 안에서만 되므로 fetch 를 ClipboardItem 에 약속으로 넘긴다. */
+async function copy(textOrUrl: string, isUrl = false) {
+  const get = async () => {
+    if (!isUrl) return textOrUrl;
+    const r = await fetch(textOrUrl);
+    if (!r.ok) throw new Error(await r.text());
+    return r.text();
+  };
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": get().then((t) => new Blob([t], { type: "text/plain" })) })]);
+    return;
+  }
+  const text = await get();
+  try { await navigator.clipboard.writeText(text); return; } catch { /* 아래 옛 방식 */ }
+  const ta = Object.assign(document.createElement("textarea"), { value: text });
+  document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove();
+}
+
+function useCopied() {
+  const [done, setDone] = useState<string | null>(null);
+  return [done, (k: string) => { setDone(k); setTimeout(() => setDone((d) => (d === k ? null : d)), 1500); }] as const;
+}
+
+/** 공급처 발주를 표째로 복사. 엑셀·구글 시트에 붙이면 칸이 나뉘고, 메신저엔 줄글로 들어간다. */
+export function CopySheet({ href, label = "표 복사" }: { href: string; label?: string }) {
+  const router = useRouter();
+  const [done, mark] = useCopied();
+  return (
+    <button type="button" className="btn sm" onClick={async () => {
+      try { await copy(href, true); mark("t"); router.refresh(); } catch { alert("복사하지 못했어요. 파일 받기로 보내 주세요."); }
+    }} aria-live="polite"><I name={done ? "check" : "copy"} />{done ? "복사됨" : label}</button>
+  );
+}
+
+/** 값 하나를 눌러서 복사. 공급처 링크 화면의 받는분·주소 같은 칸에 쓴다. */
+export function CopyText({ value, children }: { value: string; children?: React.ReactNode }) {
+  const [done, mark] = useCopied();
+  return (
+    <button type="button" className="copy" title="눌러서 복사" onClick={async () => { await copy(value); mark("v"); }}>
+      {children ?? value}{done && <span className="copied">복사됨</span>}
+    </button>
+  );
+}
+
+/** 주문 하나를 칸별로 복사(도매몰 주문 화면에 하나씩 붙여 넣기). 펼칠 때 가리지 않은 값을 받아 온다. */
+export function CopyFields({ orderId }: { orderId: string }) {
+  const [info, setInfo] = useState<Record<string, string> | null>(null);
+  const [err, setErr] = useState(false);
+  const [done, mark] = useCopied();
+  const load = () => {
+    if (info || err) return;
+    fetch(`/orders/${orderId}/info`).then((r) => (r.ok ? r.json() : Promise.reject())).then(setInfo, () => setErr(true));
+  };
+  return (
+    <details onToggle={(e) => (e.currentTarget.open ? load() : null)} style={{ marginTop: 6 }}>
+      <summary className="sub small" style={{ cursor: "pointer" }}>칸별로 복사</summary>
+      {err ? <p className="small sub">불러오지 못했어요.</p> : !info ? <p className="small sub">불러오는 중…</p> : (
+        <div className="chips">
+          <button type="button" className="chip" onClick={async () => {
+            await copy(`${info.받는분}\n${info.연락처}\n(${info.우편번호}) ${info.주소}\n${info.상품명} ${info.옵션} × ${info.수량}`); mark("all");
+          }}>{done === "all" ? "복사됨" : "한 번에 복사"}</button>
+          {Object.entries(info).filter(([, v]) => v).map(([k, v]) => (
+            <button type="button" key={k} className="chip" title={v} onClick={async () => { await copy(v); mark(k); }}>
+              <small>{k}</small>{done === k ? "복사됨" : v}
+            </button>
+          ))}
+        </div>
+      )}
+    </details>
+  );
+}

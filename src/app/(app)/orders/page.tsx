@@ -7,7 +7,7 @@ import {
   approveOrdersAction, cancelOrderAction, createTestOrderAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
   trackingFileAction,
 } from "../../actions";
-import { DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
+import { CopyFields, CopySheet, DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { I } from "@/components/icons";
 import { TrackingForm, fmtTracking } from "@/components/tracking-form";
@@ -35,8 +35,9 @@ function SheetCard({ g }: { g: SheetGroup }) {
       </div>
       <div className="actions" style={{ marginTop: 12 }}>
         {g.fresh > 0
-          ? <DownloadSheet href={href} label={`엑셀 받기 (${g.fresh}건)`} primary />
+          ? <DownloadSheet href={href} label={`파일 받기 (${g.fresh}건)`} primary />
           : <DownloadSheet href={`${href}?all=1`} label="다시 받기" />}
+        <CopySheet href={g.fresh ? `${href}?copy=1` : `${href}?copy=1&all=1`} />
         {g.contact_email && (
           <form action={mailSheetAction.bind(null, g.id, "/orders")}>
             <button className="btn sm" title={g.contact_email}><I name="mail" />{g.fresh ? "메일로 보내기" : "메일 다시 보내기"}</button>
@@ -58,6 +59,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
       </>
     );
   }
+  const q = await searchParams;
   const [orders, groups, [conn]] = await Promise.all([
     listOrders(s.id),
     sheetGroups(s.id),
@@ -84,7 +86,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
       <Flash searchParams={searchParams} ok={{
         synced: "테무 주문을 불러왔어요.", testOrder: "테스트 주문을 만들었어요. 승인해서 발주부터 송장까지 흐름을 확인해 보세요.",
         approved: "발주했어요. 아래 공급처별 발주서를 보내 주세요.", mailed: "발주서를 메일로 보냈어요.",
-        filed: "송장 파일을 넣고 테무에 등록했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급사 화면에 환급 대기로 남아요.",
+        filed: "송장 파일을 넣고 테무에 등록했어요.", copied: "복사했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급사 화면에 환급 대기로 남아요.",
         tracked: "송장을 넣었어요.", pushed: "테무에 송장을 등록했어요.",
       }} />
       {!live && <p className="hint" style={{ margin: "-8px 0 12px" }}>테무 연결 전이라 테스트 모드예요. 테스트 주문의 송장은 테무로 보내지 않아요.</p>}
@@ -115,7 +117,8 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           <h2>공급처별 발주서 <small>{groups.reduce((n, g) => n + g.fresh, 0)}건 보낼 차례</small></h2>
           <div className="panel">{groups.map((g) => <SheetCard key={g.id} g={g} />)}</div>
           <form action={trackingFileAction.bind(null, "/orders")} className="upline">
-            <span className="t"><b>송장 파일 올리기</b><small className="wrap">공급처가 노란 칸(택배사·송장번호)을 채워 보낸 엑셀을 그대로 올리면 테무까지 한 번에 등록해요.</small></span>
+            {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="엑셀 비밀번호" style={{ width: 130 }} />}
+            <span className="t"><b>송장 파일 올리기</b><small className="wrap">공급처가 택배사·송장번호를 채워 보낸 파일을 그대로 올리면 테무까지 한 번에 등록해요. 엑셀·CSV·비밀번호 걸린 엑셀, 공급처 자체 양식도 돼요.</small></span>
             <FilePick label="파일 고르기" />
           </form>
         </div>
@@ -153,6 +156,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
                     {o.po_status === "sent" && <form action={cancelOrderAction.bind(null, o.id)}><button className="btn link small">주문 취소</button></form>}
                   </span>
                 </div>
+                {o.po_status === "sent" && <CopyFields orderId={o.id} />}
                 <details style={{ marginTop: 6 }}>
                   <summary className="sub small" style={{ cursor: "pointer" }}>송장 직접 넣기</summary>
                   <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.po_id!, "/orders")} carrier={o.carrier} tracking={o.tracking_number} /></div>

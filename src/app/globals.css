@@ -309,3 +309,11 @@ td.num { text-align: right; }
 .upline .t b { display: block; font-weight: 600; }
 .upline .t small { display: block; font-size: 13px; color: var(--sub); margin-top: 2px; }
 .btn .i { width: 18px; height: 18px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font: inherit; font-size: 13px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip small { color: var(--sub); font-size: 11px; }
+.chip:active, .copy:active { transform: scale(0.98); }
+.copy { all: unset; cursor: pointer; border-radius: 6px; position: relative; }
+.copy:hover { background: var(--line2); }
+.copy:focus-visible, .chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.copied { margin-left: 6px; font-size: 11px; color: var(--brand-text); }

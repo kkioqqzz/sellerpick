@@ -7,9 +7,9 @@ import {
   addDepositAction, mailSheetAction, markPaidAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction,
   sheetColumnsAction, sheetTemplateAction, trackingFileAction,
 } from "../../../actions";
-import { DEFAULT_COLUMNS, FIELDS, type Column } from "@/lib/order-sheet";
-import { withSeller } from "@/lib/db";
-import { DownloadSheet, FilePick } from "@/components/sheet-buttons";
+import { DEFAULT_TEMPLATE, FIELDS, FORMATS } from "@/lib/order-sheet";
+import { getSheetTemplate } from "@/lib/orders";
+import { CopySheet, DownloadSheet, FilePick } from "@/components/sheet-buttons";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { Toggle } from "@/components/app-frame";
 import { I } from "@/components/icons";
@@ -20,11 +20,10 @@ export default async function SupplierPage({ params, searchParams }: { params: P
   const s = await requireSeller();
   const sup = /^[0-9a-f-]{36}$/i.test(id) ? await getSupplier(s.id, id) : null;
   if (!sup) notFound();
-  const [open, payouts, claims, [{ sheet_columns }]] = await Promise.all([
-    openPurchaseOrders(s.id, id), listPayouts(s.id, id), listClaims(s.id, id),
-    withSeller(s.id, (tx) => tx`select sheet_columns from suppliers where id = ${id}`),
+  const [open, payouts, claims, custom, q] = await Promise.all([
+    openPurchaseOrders(s.id, id), listPayouts(s.id, id), listClaims(s.id, id), getSheetTemplate(s.id, id), searchParams,
   ]);
-  const columns: Column[] = sheet_columns ?? DEFAULT_COLUMNS;
+  const t = custom ?? DEFAULT_TEMPLATE;
   const pro = hasFeature(s.plan, "autoOrder");
   const waiting = open.filter((o) => o.status === "sent");
   const link = linkUrl(sup);
@@ -39,7 +38,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         created: "공급사를 추가했어요. 아래 전용 링크를 공급사에 보내 주세요.", rotated: "링크를 새로 만들었어요. 예전 링크는 이제 안 열려요.",
         paid: "지급 완료로 표시했어요.", tracked: "송장을 넣었어요.", trusted: "바꿨어요.", deposited: "예치금을 기록했어요.",
         resolved: "환급을 정리했어요.", template: "발주서 양식을 바꿨어요. 다음 발주서부터 이 칸대로 나가요.", mailed: "발주서를 메일로 보냈어요.",
-        filed: "송장 파일을 넣고 테무에 등록했어요.",
+        filed: "송장 파일을 넣고 테무에 등록했어요.", copied: "복사했어요.",
       }} />
 
       <div className="minis">
@@ -111,33 +110,46 @@ export default async function SupplierPage({ params, searchParams }: { params: P
       </div>
 
       <div className="sec" id="sheet">
-        <h2>엑셀 발주서 <small>{sheet_columns ? "공급처 양식" : "기본 양식"}</small></h2>
+        <h2>발주서 <small>{custom ? `공급처 양식 · ${FORMATS[t.format ?? "xlsx"]}` : "기본 양식 · 엑셀"}</small></h2>
         {waiting.length > 0 && (
           <div className="actions" style={{ marginTop: 0, marginBottom: 12 }}>
-            <DownloadSheet href={`/suppliers/${sup.id}/sheet`} label="엑셀 받기" primary />
+            <DownloadSheet href={`/suppliers/${sup.id}/sheet`} label="파일 받기" primary />
+            <CopySheet href={`/suppliers/${sup.id}/sheet?copy=1`} />
             {sup.contact_email && <form action={mailSheetAction.bind(null, sup.id, `/suppliers/${sup.id}`)}><button className="btn sm"><I name="mail" />메일로 보내기</button></form>}
-            <form action={trackingFileAction.bind(null, `/suppliers/${sup.id}`)}><FilePick label="송장 파일 올리기" /></form>
+            <form action={trackingFileAction.bind(null, `/suppliers/${sup.id}`)} className="actions" style={{ margin: 0 }}>
+              {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="엑셀 비밀번호" style={{ width: 140 }} />}
+              <FilePick label="송장 파일 올리기" />
+            </form>
           </div>
         )}
         <form action={sheetTemplateAction.bind(null, sup.id)} className="upline">
-          <span className="t"><b>공급처 양식 파일 올리기</b><small className="wrap">공급처가 쓰는 발주서 엑셀(빈 양식도 돼요)을 올리면 칸 이름과 순서를 알아서 맞춰요. 도매몰 대량 주문 양식도 돼요.</small></span>
+          <span className="t"><b>공급처 양식 파일 올리기</b><small className="wrap">공급처·도매몰이 쓰는 발주서나 대량 주문 양식(빈 양식도 돼요)을 올리면 칸 이름·순서·파일 형식을 그대로 맞춰요. xlsx·xls·csv·비밀번호 걸린 엑셀 모두 돼요.</small></span>
+          {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="양식 엑셀 비밀번호" style={{ width: 130 }} />}
           <FilePick label="양식 고르기" />
         </form>
         <details style={{ marginTop: 12 }}>
-          <summary className="sub small" style={{ cursor: "pointer" }}>칸 {columns.length}개 보기·고치기</summary>
+          <summary className="sub small" style={{ cursor: "pointer" }}>칸 {t.columns.length}개 · 파일 형식 · 보내는 분 보기·고치기</summary>
           <form action={sheetColumnsAction.bind(null, sup.id)} className="panel" style={{ marginTop: 8 }}>
-            {columns.map((c, i) => (
+            <div className="grid2">
+              <div><label htmlFor="format">파일 형식</label>
+                <select id="format" name="format" defaultValue={t.format ?? "xlsx"}>
+                  {Object.entries(FORMATS).map(([f, label]) => <option key={f} value={f}>{label}</option>)}
+                </select></div>
+              <div><label htmlFor="sender">보내는 분 (비우면 셀러 이름)</label><input id="sender" name="sender" defaultValue={t.sender ?? ""} /></div>
+            </div>
+            <div><label htmlFor="senderPhone">보내는 분 연락처</label><input id="senderPhone" name="senderPhone" defaultValue={t.senderPhone ?? ""} inputMode="tel" placeholder="010-0000-0000" /></div>
+            {t.columns.map((c, i) => (
               <div key={i} className="inline" style={{ flexWrap: "nowrap" }}>
                 <input name="h" defaultValue={c.h} aria-label={`${i + 1}번째 칸 이름`} />
-                <select name="f" defaultValue={c.f ?? ""} aria-label={`${i + 1}번째 칸에 넣을 값`} style={{ flex: "0 0 128px" }}>
+                <select name="f" defaultValue={c.f ?? ""} aria-label={`${i + 1}번째 칸에 넣을 값`} style={{ flex: "0 0 140px" }}>
                   <option value="">빈칸으로</option>
                   {Object.entries(FIELDS).map(([f, label]) => <option key={f} value={f}>{label}</option>)}
                 </select>
               </div>
             ))}
             <div className="actions" style={{ marginTop: 0 }}>
-              <button className="btn sm primary">칸 저장</button>
-              {sheet_columns && <button className="btn sm" name="reset" value="1">기본 양식으로</button>}
+              <button className="btn sm primary">저장</button>
+              {custom && <button className="btn sm" name="reset" value="1">기본 양식으로</button>}
             </div>
           </form>
         </details>
