@@ -6,7 +6,8 @@ const { sql, withSeller } = await import("@/lib/db");
 const { signUp } = await import("@/lib/auth");
 const { createManual, getProduct } = await import("@/lib/products");
 const { createSupplier, supplierByToken, listSuppliers, linkUrl } = await import("@/lib/suppliers");
-const { approveOrders, createTestOrder, listOrders, markPaid, purchaseSheet, submitTracking } = await import("@/lib/orders");
+const { applyTrackingFile, approveOrders, columnsFromTemplate, createTestOrder, listOrders, markPaid, purchaseSheet, setSheetColumns, sheetGroups, submitTracking } = await import("@/lib/orders");
+const { buildSheet, readTable } = await import("@/lib/order-sheet");
 const { maskName, maskPhone } = await import("@/lib/mask");
 
 const base = { priceKrw: 12900, costKrw: 7000, stock: 5, images: [], sourceText: "" };
@@ -72,7 +73,48 @@ describe("발주", () => {
     await approveOrders(s, "standard", [o.id]);
     const sheet = await purchaseSheet(s, sup);
     expect(sheet.count).toBe(1);
-    expect(sheet.csv).toContain('"김테스트","010-1234-5678","06236","서울 강남구 테헤란로 123 4층"');
+    const [head, row] = await readTable(sheet.xlsx, sheet.filename);
+    expect(head.slice(0, 8)).toEqual(["주문번호", "상품명", "옵션", "수량", "받는분", "연락처", "우편번호", "주소"]);
+    expect(row.slice(4, 8)).toEqual(["김테스트", "010-1234-5678", "06236", "서울 강남구 테헤란로 123 4층"]);
+  });
+});
+
+describe("엑셀 발주서", () => {
+  it("새 발주만 한 번 담고, 공급처 양식 칸 이름·순서를 따른다", async () => {
+    const { s, sup, o } = await sellerWithOrder("sheet@test.kr");
+    await approveOrders(s, "standard", [o.id]);
+    expect((await sheetGroups(s))[0]).toMatchObject({ name: "한빛상사", fresh: 1, waiting: 0 });
+
+    const template = await buildSheet([{ h: "수취인명", f: null }, { h: "수취인 주소", f: null }, { h: "품목명", f: null }, { h: "상품코드", f: null }, { h: "주문수량", f: null }, { h: "상품주문번호", f: null }], []);
+    const cols = await columnsFromTemplate(template, "양식.xlsx");
+    expect(cols.map((c) => c.f)).toEqual(["name", "addr", "goods", null, "qty", "orderNo"]);
+    await setSheetColumns(s, sup, cols);
+
+    const first = await purchaseSheet(s, sup, { onlyNew: true });
+    expect(first.count).toBe(1);
+    const [head, row] = await readTable(first.xlsx, first.filename);
+    expect(head).toEqual(["수취인명", "수취인 주소", "품목명", "상품코드", "주문수량", "상품주문번호"]);
+    expect(row).toEqual(["김테스트", "서울 강남구 테헤란로 123 4층", "텀블러", "", "1", o.temu_order_sn]);
+    expect((await purchaseSheet(s, sup, { onlyNew: true })).count).toBe(0);
+    expect((await purchaseSheet(s, sup)).count).toBe(1);
+    expect((await sheetGroups(s))[0]).toMatchObject({ fresh: 0, waiting: 1 });
+  });
+
+  it("공급처가 채워 보낸 송장 파일로 한 번에 송장을 넣는다", async () => {
+    const { s, sup, o } = await sellerWithOrder("bulk@test.kr");
+    await approveOrders(s, "standard", [o.id]);
+    const back = await buildSheet([{ h: "주문번호", f: "orderNo" }, { h: "택배사", f: "carrier" }, { h: "송장번호", f: "tracking" }], [
+      { orderNo: o.temu_order_sn, carrier: "대한통운", tracking: "6012-3456-7890" } as any,
+      { orderNo: "TEST-없음", carrier: "CJ", tracking: "601234567891" } as any,
+    ]);
+    const csv = Buffer.from(`주문번호,택배사,송장번호\r\n${o.temu_order_sn},대한통운,6012-3456-7890\r\n`);
+    const other = await createSupplier(s, { name: "남의공급", connectType: "link", email: null, memo: "" });
+    expect((await applyTrackingFile(s, back, "송장.xlsx", other)).done).toBe(0);
+
+    const r = await applyTrackingFile(s, back, "송장.xlsx", sup);
+    expect(r).toMatchObject({ done: 1, same: 0, problems: [{ orderNo: "TEST-없음", reason: "셀러픽에 없는 주문번호" }] });
+    expect((await listOrders(s))[0]).toMatchObject({ po_status: "pushed", carrier: "CJ대한통운", tracking_number: "601234567890" });
+    expect((await applyTrackingFile(s, csv, "송장.csv", sup)).same).toBe(1);
   });
 });
 

@@ -16,7 +16,9 @@ export type OrderRow = {
   pay_hold_reason: string | null; payout_id: string | null; cancel_reason: string | null;
 };
 
-export const CARRIERS = ["CJ대한통운", "한진택배", "롯데택배", "우체국택배", "로젠택배", "경동택배", "대신택배", "일양로지스", "합동택배", "CU편의점택배", "GS Postbox"];
+import { CARRIERS } from "./carriers";
+import { DEFAULT_COLUMNS, buildSheet, guessColumns, pickTracking, readTable, type Column } from "./order-sheet";
+export { CARRIERS };
 
 export const listOrders = (sellerId: string) =>
   withSeller(sellerId, (tx) => tx<OrderRow[]>`
@@ -132,24 +134,37 @@ export async function approveOrders(sellerId: string, plan: PlanId, orderIds: st
   return { sent: sent.length, skipped };
 }
 
-export const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
 
-/** 공급사에게 넘길 발주서(엑셀에서 열리는 CSV). 여기서만 고객 정보를 푼다. */
-export async function purchaseSheet(sellerId: string, supplierId: string, onlyPoIds?: string[]) {
-  const rows = await openPurchaseOrders(sellerId, supplierId, onlyPoIds);
-  const head = ["주문번호", "상품명", "옵션", "수량", "받는분", "연락처", "우편번호", "주소"];
-  const body = rows.map((r) => [r.temu_order_sn, r.goods_name, r.spec, r.quantity, r.recipient.name, r.recipient.phone, r.recipient.postCode, r.recipient.address]);
-  return { count: rows.length, csv: "﻿" + [head, ...body].map((l) => l.map(csvCell).join(",")).join("\r\n") };
+/**
+ * 공급처에게 넘길 엑셀 발주서. 공급처가 양식을 올려 뒀으면 그 칸 이름·순서대로 만든다. 여기서만 고객 정보를 푼다.
+ * onlyNew 면 아직 발주서로 안 보낸 발주만 담는다(같은 주문을 두 번 보내 중복 발송되는 걸 막는다).
+ * 만든 발주는 보낸 것으로 표시한다.
+ */
+export async function purchaseSheet(sellerId: string, supplierId: string, opts: { poIds?: string[]; onlyNew?: boolean } = {}) {
+  const [sup] = await withSeller(sellerId, (tx) => tx`select name, sheet_columns from suppliers where id = ${supplierId}`);
+  if (!sup) throw new Error("없는 공급처예요");
+  const rows = (await openPurchaseOrders(sellerId, supplierId, opts.poIds))
+    .filter((r) => r.status === "sent" && (!opts.onlyNew || !r.sheet_sent_at));
+  const columns: Column[] = sup.sheet_columns ?? DEFAULT_COLUMNS;
+  const xlsx = await buildSheet(columns, rows.map((r) => ({
+    orderNo: r.temu_order_sn, goods: r.goods_name, option: r.spec, qty: r.quantity, cost: r.cost_krw,
+    name: r.recipient.name, phone: r.recipient.phone, zip: r.recipient.postCode, addr: r.recipient.address,
+  })), `${sup.name} 발주서`);
+  if (rows.length) await withSeller(sellerId, (tx) => tx`
+    update purchase_orders set sheet_sent_at = coalesce(sheet_sent_at, now()) where id = any(${rows.map((r) => r.id)}::uuid[])`);
+  return { count: rows.length, xlsx, filename: `${sup.name}-발주서-${today()}-${rows.length}건.xlsx` };
 }
 
 type OpenPoRow = {
-  id: string; status: "sent" | "shipped" | "push_failed"; carrier: string | null; tracking_number: string | null;
-  temu_order_sn: string; goods_name: string; spec: string; quantity: number; recipient_enc: string; is_test: boolean; sent_at: Date;
+  id: string; status: "sent" | "shipped" | "push_failed"; carrier: string | null; tracking_number: string | null; cost_krw: number;
+  temu_order_sn: string; goods_name: string; spec: string; quantity: number; recipient_enc: string; is_test: boolean; sent_at: Date; sheet_sent_at: Date | null;
 };
 
 export async function openPurchaseOrders(sellerId: string, supplierId: string, onlyPoIds?: string[]) {
   const rows = await withSeller(sellerId, (tx) => tx<OpenPoRow[]>`
-    select po.id, po.status, po.carrier, po.tracking_number, o.temu_order_sn, o.goods_name, o.spec, o.quantity, o.recipient_enc, o.is_test, po.sent_at
+    select po.id, po.status, po.carrier, po.tracking_number, po.cost_krw, po.sheet_sent_at,
+      o.temu_order_sn, o.goods_name, o.spec, o.quantity, o.recipient_enc, o.is_test, po.sent_at
     from purchase_orders po join orders o on o.id = po.order_id
     where po.supplier_id = ${supplierId} and po.status in ('sent', 'shipped', 'push_failed')
       and (${onlyPoIds ?? null}::uuid[] is null or po.id = any(${onlyPoIds ?? null}::uuid[]))
@@ -157,21 +172,85 @@ export async function openPurchaseOrders(sellerId: string, supplierId: string, o
   return rows.map(({ recipient_enc, ...r }) => ({ ...r, recipient: JSON.parse(decrypt(recipient_enc)) as Recipient }));
 }
 
-async function notifyEmailSuppliers(sellerId: string, orderIds: string[]) {
-  const groups = await withSeller(sellerId, (tx) => tx`
-    select s.id, s.name, s.contact_email, s.link_token_enc, array_agg(po.id) as po_ids, se.name as seller_name
-    from purchase_orders po join suppliers s on s.id = po.supplier_id join sellers se on se.id = po.seller_id
-    where po.order_id = any(${orderIds}::uuid[]) and s.connect_type = 'email' and s.contact_email is not null
-    group by s.id, se.name`).catch(() => [] as any[]);
-  for (const g of groups) {
-    const sheet = await purchaseSheet(sellerId, g.id, g.po_ids);
-    await sendMail({
-      to: g.contact_email,
-      subject: `[셀러픽] ${g.seller_name} 발주서 ${sheet.count}건`,
-      text: `${g.name} 담당자님, 발주서 ${sheet.count}건을 보내 드려요.\n송장번호는 아래 링크에 입력해 주세요.\n${linkUrl(g)}`,
-      attachments: [{ filename: `발주서-${new Date().toISOString().slice(0, 10)}.csv`, content: sheet.csv }],
-    });
+export type SheetGroup = { id: string; name: string; contact_email: string | null; fresh: number; waiting: number; columns: number | null };
+
+/** 주문 화면의 공급처별 발주서 묶음: 새로 보낼 발주 수와 송장을 기다리는 발주 수. */
+export const sheetGroups = (sellerId: string) =>
+  withSeller(sellerId, (tx) => tx<SheetGroup[]>`
+    select s.id, s.name, s.contact_email, jsonb_array_length(s.sheet_columns) as columns,
+      count(po.id) filter (where po.sheet_sent_at is null)::int as fresh,
+      count(po.id) filter (where po.sheet_sent_at is not null)::int as waiting
+    from suppliers s join purchase_orders po on po.supplier_id = s.id and po.status = 'sent'
+    group by s.id order by fresh desc, s.name`);
+
+/** 발주서를 공급처 메일로 보낸다. 새 발주가 없으면 송장 대기 중인 발주 전체를 다시 보낸다. */
+export async function mailSheet(sellerId: string, supplierId: string, poIds?: string[]) {
+  const [g] = await withSeller(sellerId, (tx) => tx`
+    select s.name, s.contact_email, s.link_token_enc, se.name as seller_name from suppliers s join sellers se on se.id = s.seller_id where s.id = ${supplierId}`);
+  if (!g) throw new Error("없는 공급처예요");
+  if (!g.contact_email) throw new Error("공급처 메일 주소가 없어요. 공급처 화면에서 넣어 주세요");
+  if (!process.env.SMTP_URL) throw new Error("메일 보내기가 아직 설정되지 않았어요. 엑셀 받기로 보내 주세요");
+  let sheet = await purchaseSheet(sellerId, supplierId, { poIds, onlyNew: true });
+  if (!sheet.count && !poIds) sheet = await purchaseSheet(sellerId, supplierId);
+  if (!sheet.count) throw new Error("보낼 발주가 없어요");
+  await sendMail({
+    to: g.contact_email,
+    subject: `[셀러픽] ${g.seller_name} 발주서 ${sheet.count}건 (${today()})`,
+    text: `${g.name} 담당자님, 발주서 ${sheet.count}건을 보내 드려요.\n\n송장은 둘 중 편한 방법으로 알려 주세요.\n1) 첨부한 엑셀의 노란 칸(택배사·송장번호)을 채워 이 메일에 답장\n2) 아래 링크에서 바로 입력\n${linkUrl(g as { link_token_enc: string | null }) ?? ""}`,
+    attachments: [{ filename: sheet.filename, content: sheet.xlsx }],
+  });
+  return sheet.count;
+}
+
+/** 공급처 양식 파일의 머리줄로 칸을 맞춰 저장한다. columns 가 null 이면 기본 양식으로 되돌린다. */
+export async function setSheetColumns(sellerId: string, supplierId: string, columns: Column[] | null) {
+  if (columns && !columns.some((c) => c.f === "addr")) throw new Error("주소 칸이 없는 양식이에요. 칸을 확인해 주세요");
+  await withSeller(sellerId, (tx) => tx`update suppliers set sheet_columns = ${columns ? tx.json(columns) : null} where id = ${supplierId}`);
+}
+
+/** 양식 파일 첫 줄(또는 머리줄로 보이는 줄)을 읽어 칸을 짐작한다. */
+export async function columnsFromTemplate(buf: Buffer, filename: string) {
+  const table = await readTable(buf, filename);
+  const head = table.slice(0, 5).map(guessColumns).find((cols) => cols.filter((c) => c.f).length >= 3);
+  if (!head) throw new Error("양식 파일에서 받는분·주소 같은 칸 이름을 못 찾았어요. 첫 줄에 칸 이름이 있는 파일을 올려 주세요");
+  return head;
+}
+
+/**
+ * 공급처가 돌려준 송장 파일을 한 번에 넣는다. 주문번호로 발주를 찾고, 넣자마자 테무 등록까지 시도한다.
+ * supplierId 를 주면 그 공급처 발주만 고칠 수 있다(공급처 전용 링크에서 올릴 때).
+ */
+export async function applyTrackingFile(sellerId: string, buf: Buffer, filename: string, supplierId?: string) {
+  const lines = pickTracking(await readTable(buf, filename));
+  if (!lines.length) throw new Error("송장번호가 채워진 줄이 없어요");
+  if (lines.length > 2000) throw new Error("한 번에 2,000줄까지 올릴 수 있어요");
+  const pos = await withSeller(sellerId, (tx) => tx<{ id: string; temu_order_sn: string; status: string; tracking_number: string | null }[]>`
+    select po.id, o.temu_order_sn, po.status, po.tracking_number from purchase_orders po join orders o on o.id = po.order_id
+    where o.temu_order_sn = any(${lines.map((l) => l.orderNo)}::text[])
+      and (${supplierId ?? null}::uuid is null or po.supplier_id = ${supplierId ?? null}::uuid)`);
+  const byNo = new Map(pos.map((p) => [p.temu_order_sn, p]));
+  let done = 0, same = 0;
+  const problems: { line: number; orderNo: string; reason: string }[] = [];
+  for (const l of lines) {
+    const po = byNo.get(l.orderNo);
+    if (!po) { problems.push({ ...l, reason: "셀러픽에 없는 주문번호" }); continue; }
+    if (po.tracking_number === l.tracking) { same++; continue; }
+    if (po.status === "pushed") { problems.push({ ...l, reason: "이미 테무에 다른 송장으로 등록됨" }); continue; }
+    if (!l.carrier) { problems.push({ ...l, reason: l.carrierRaw ? `모르는 택배사 '${l.carrierRaw}'` : "택배사 칸이 비어 있음" }); continue; }
+    try { await submitTracking(sellerId, po.id, l.carrier, l.tracking, supplierId); done++; }
+    catch (e) { problems.push({ ...l, reason: (e as Error).message }); }
   }
+  return { done, same, problems };
+}
+
+async function notifyEmailSuppliers(sellerId: string, orderIds: string[]) {
+  if (!process.env.SMTP_URL) return;
+  const groups = await withSeller(sellerId, (tx) => tx`
+    select s.id, array_agg(po.id) as po_ids
+    from purchase_orders po join suppliers s on s.id = po.supplier_id
+    where po.order_id = any(${orderIds}::uuid[]) and s.connect_type = 'email' and s.contact_email is not null
+    group by s.id`);
+  for (const g of groups) await mailSheet(sellerId, g.id, g.po_ids);
 }
 
 export async function markManual(sellerId: string, orderId: string) {

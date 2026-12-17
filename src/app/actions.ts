@@ -13,9 +13,11 @@ import { applyConcept, type Detail } from "@/lib/detail-page";
 import { readDocText } from "@/lib/doc-text";
 import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
 import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
+import { FIELDS, type Field } from "@/lib/order-sheet";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
+  applyTrackingFile, approveOrders, cancelOrder, columnsFromTemplate, createTestOrder, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  setSheetColumns, submitTracking, syncOrders,
 } from "@/lib/orders";
 import {
   changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, referenceDetail, reviseDetail, savePitch, updateProduct,
@@ -342,6 +344,65 @@ export async function supplierTrackingAction(token: string, poId: string, f: For
     if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
     await submitTracking(sup.seller_id, poId, str(f, "carrier"), str(f, "tracking"), sup.id);
     return `/s/${token}?tracked=1`;
+  });
+}
+
+const MAX_SHEET = 5 * 1024 * 1024;
+
+async function sheetFile(f: FormData) {
+  const file = f.get("file");
+  if (!(file instanceof File) || !file.size) throw new Error("파일을 골라 주세요");
+  if (file.size > MAX_SHEET) throw new Error("5MB보다 작은 파일만 올릴 수 있어요");
+  return { buf: Buffer.from(await file.arrayBuffer()), name: file.name };
+}
+
+/** 송장 파일 결과를 한 줄로. 못 넣은 줄은 앞의 세 줄까지 이유와 함께 알려 준다. */
+function trackingResult(r: Awaited<ReturnType<typeof applyTrackingFile>>, back: string) {
+  if (!r.problems.length) return `${back}?filed=${r.done}`;
+  const head = r.problems.slice(0, 3).map((p) => `${p.line}번째 줄 ${p.orderNo}: ${p.reason}`).join(" / ");
+  const more = r.problems.length > 3 ? ` 외 ${r.problems.length - 3}줄` : "";
+  throw new Error(`송장 ${r.done}건을 넣었어요. ${r.problems.length}줄은 못 넣었어요 → ${head}${more}`);
+}
+
+export async function mailSheetAction(supplierId: string, back: string) {
+  const s = await requireSeller();
+  await attempt(back, async () => `${back}${back.includes("?") ? "&" : "?"}mailed=${await mailSheet(s.id, supplierId)}`);
+}
+
+export async function trackingFileAction(back: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(back, async () => {
+    const { buf, name } = await sheetFile(f);
+    return trackingResult(await applyTrackingFile(s.id, buf, name), back);
+  });
+}
+
+export async function supplierTrackingFileAction(token: string, f: FormData) {
+  await attempt(`/s/${token}`, async () => {
+    const sup = await supplierByToken(token);
+    if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
+    const { buf, name } = await sheetFile(f);
+    return trackingResult(await applyTrackingFile(sup.seller_id, buf, name, sup.id), `/s/${token}`);
+  });
+}
+
+export async function sheetTemplateAction(supplierId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${supplierId}`, async () => {
+    const { buf, name } = await sheetFile(f);
+    await setSheetColumns(s.id, supplierId, await columnsFromTemplate(buf, name));
+    return `/suppliers/${supplierId}?template=1#sheet`;
+  });
+}
+
+export async function sheetColumnsAction(supplierId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${supplierId}`, async () => {
+    if (f.get("reset")) { await setSheetColumns(s.id, supplierId, null); return `/suppliers/${supplierId}?template=1#sheet`; }
+    const heads = f.getAll("h").map(String), fields = f.getAll("f").map(String);
+    const valid = new Set(Object.keys(FIELDS));
+    await setSheetColumns(s.id, supplierId, heads.map((h, i) => ({ h: h.slice(0, 40), f: valid.has(fields[i]) ? (fields[i] as Field) : null })));
+    return `/suppliers/${supplierId}?template=1#sheet`;
   });
 }
 

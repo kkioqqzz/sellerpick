@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
 import { supplierByToken } from "@/lib/suppliers";
 import { openPurchaseOrders, recentCanceled } from "@/lib/orders";
-import { supplierTrackingAction } from "../../actions";
+import { supplierTrackingAction, supplierTrackingFileAction } from "../../actions";
+import { FilePick } from "@/components/sheet-buttons";
+import { I } from "@/components/icons";
 import { Flash, type Search } from "@/components/ui";
 import { TrackingForm } from "@/components/tracking-form";
 
@@ -23,7 +25,7 @@ export default async function SupplierLink({ params, searchParams }: { params: P
         <h1>{sup.name} 발주 목록</h1>
         <p className="sub">상품을 보내신 뒤 택배사와 송장번호를 넣어 주세요. 넣으면 바로 셀러와 테무에 전달돼요.</p>
       </div></div>
-      <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다." }} />
+      <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다.", filed: "송장 파일을 받았어요. 감사합니다." }} />
 
       {canceled.length > 0 && (
         <div className="alert" role="alert"><div>
@@ -32,6 +34,15 @@ export default async function SupplierLink({ params, searchParams }: { params: P
         </div></div>
       )}
       {waiting.length === 0 && <div className="card"><p>지금 보내실 발주가 없어요.</p></div>}
+      {waiting.length > 0 && (
+        <>
+          <div className="actions" style={{ marginTop: 0, marginBottom: 12 }}>
+            <a className="btn sm primary" href={`/s/${token}/sheet`}><I name="download" />엑셀로 받기 ({waiting.length}건)</a>
+            <form action={supplierTrackingFileAction.bind(null, token)}><FilePick label="송장 채운 엑셀 올리기" /></form>
+          </div>
+          <p className="hint" style={{ margin: "-4px 0 12px" }}>받은 엑셀의 노란 칸(택배사·송장번호)을 채워 올리면 한 번에 끝나요. 한 건씩 넣으셔도 돼요.</p>
+        </>
+      )}
       {waiting.length > 0 && (
         <div className="panel">
           {waiting.map((o) => (

@@ -53,3 +53,23 @@ describe("crypto", () => {
     expect(await verifyPassword("wrong", h)).toBe(false);
   });
 });
+
+describe("엑셀 발주서 읽기", async () => {
+  const { guessColumns, normalizeCarrier, pickTracking, readTable } = await import("@/lib/order-sheet");
+  it("공급처 양식 칸 이름을 맞춘다", () => {
+    expect(guessColumns(["주문번호", "수령자명", "받는분 연락처", "우편번호", "주소", "상세주소", "옵션명", "수량", "배송메시지", "택배사코드"]).map((c) => c.f))
+      .toEqual(["orderNo", "name", "phone", "zip", "addr", null, "option", "qty", null, null]);
+  });
+  it("택배사 표기를 맞춘다", () => {
+    expect(["CJ", "대한통운", "CJ 대한통운(주)", "우체국", "롯데", "몰라택배"].map(normalizeCarrier))
+      .toEqual(["CJ대한통운", "CJ대한통운", "CJ대한통운", "우체국택배", "롯데택배", null]);
+  });
+  it("엑셀이 저장한 CP949 CSV 도 읽고, 머리줄 위 제목 줄은 건너뛴다", async () => {
+    const head = Buffer.from("c1d6b9aeb9f8c8a32cbcdbc0e5b9f8c8a3", "hex"); // CP949 "주문번호,송장번호"
+    const t = await readTable(Buffer.concat([Buffer.from("Report\r\n"), head, Buffer.from("\r\nA-1,1234 5678 9012\r\n")]), "a.csv");
+    expect(pickTracking(t, "한진택배")).toEqual([{ line: 3, orderNo: "A-1", tracking: "123456789012", carrierRaw: "", carrier: "한진택배" }]);
+  });
+  it("옛 xls 는 바꿔 달라고 한다", async () => {
+    await expect(readTable(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), "a.xls")).rejects.toThrow(/xlsx/);
+  });
+});
