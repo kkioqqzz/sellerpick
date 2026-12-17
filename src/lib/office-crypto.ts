@@ -13,7 +13,8 @@ const isCfb = (b: Buffer) => b.length > 8 && b.readUInt32LE(0) === 0xe011cfd0 &&
 /** 암호 걸린 OOXML(xlsx)이면 EncryptionInfo·EncryptedPackage 를 돌려준다. 아니면 null. */
 export function encryptedParts(buf: Buffer) {
   if (!isCfb(buf)) return null;
-  const c = CFB.read(buf, { type: "buffer" });
+  let c: CFB.CFB$Container;
+  try { c = CFB.read(buf, { type: "buffer" }); } catch { return null; } // 망가진 파일은 아래에서 xls 로 안내한다
   const info = CFB.find(c, "EncryptionInfo"), pkg = CFB.find(c, "EncryptedPackage");
   return info && pkg ? { info: Buffer.from(info.content as Uint8Array), pkg: Buffer.from(pkg.content as Uint8Array) } : null;
 }

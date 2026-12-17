@@ -123,7 +123,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
           </div>
         )}
         <form action={sheetTemplateAction.bind(null, sup.id)} className="upline">
-          <span className="t"><b>공급처 양식 파일 올리기</b><small className="wrap">공급처·도매몰이 쓰는 발주서나 대량 주문 양식(빈 양식도 돼요)을 올리면 칸 이름·순서·파일 형식을 그대로 맞춰요. xlsx·xls·csv·비밀번호 걸린 엑셀 모두 돼요.</small></span>
+          <span className="t"><b>공급처 양식 파일 올리기</b><small className="wrap">공급처·도매몰이 쓰는 발주서나 대량 주문 양식(빈 양식도 돼요)을 올리면 칸 이름·순서·파일 형식을 그대로 맞춰요. xlsx·csv·비밀번호 걸린 엑셀·관리자 화면에서 받은 엑셀 모두 돼요.</small></span>
           {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="양식 엑셀 비밀번호" style={{ width: 130 }} />}
           <FilePick label="양식 고르기" />
         </form>

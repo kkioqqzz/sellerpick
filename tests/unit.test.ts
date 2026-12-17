@@ -79,6 +79,9 @@ describe("엑셀 발주서 읽기", async () => {
     expect(pickTracking(tsv)[0]).toMatchObject({ orderNo: "B-2", tracking: "0123456789" });
     expect(parseHtmlTables("<p>x</p>")).toEqual([]);
   });
+  it("옛 xls 는 xlsx 로 바꿔 달라고 한다", async () => {
+    await expect(readBook(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]), "a.xls")).rejects.toThrow(/xlsx/);
+  });
   it("비밀번호 걸린 xlsx 를 연다", async () => {
     const locked = fs.readFileSync(new URL("./fixtures/sheets/locked-1234.xlsx", import.meta.url));
     await expect(readBook(locked, "a.xlsx")).rejects.toThrow(/비밀번호를 넣고/);

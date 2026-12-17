@@ -23,8 +23,8 @@ export const FIELDS = {
 } as const;
 export type Field = keyof typeof FIELDS;
 export type Column = { h: string; f: Field | null };
-export type SheetFormat = "xlsx" | "xls" | "csv" | "csv-cp949";
-export const FORMATS: Record<SheetFormat, string> = { xlsx: "엑셀 (xlsx)", xls: "옛 엑셀 (xls)", csv: "CSV (UTF-8)", "csv-cp949": "CSV (한글 엑셀용 CP949)" };
+export type SheetFormat = "xlsx" | "csv" | "csv-cp949";
+export const FORMATS: Record<SheetFormat, string> = { xlsx: "엑셀 (xlsx)", csv: "CSV (UTF-8)", "csv-cp949": "CSV (한글 엑셀용 CP949)" };
 
 /** 공급처 양식: 칸, 머리줄 위의 안내 줄, 파일 형식, 시트 이름, 보내는 분. */
 export type Template = { columns: Column[]; pre?: string[][]; format?: SheetFormat; sheet?: string; sender?: string; senderPhone?: string };
@@ -94,7 +94,6 @@ export async function buildSheet(t: Template, rows: SheetRow[], title = "발주�
     const text = lines.map((l) => l.map(csvCell).join(",")).join("\r\n") + "\r\n";
     return { data: fmt === "csv" ? Buffer.from("\uFEFF" + text) : encodeCp949(text), ext: "csv", type: "text/csv" };
   }
-  if (fmt === "xls") return { data: await writeXls(lines, t.sheet ?? title), ext: "xls", type: "application/vnd.ms-excel" };
   const wb = new ExcelJS.Workbook();
   const pre = t.pre?.length ?? 0;
   const ws = wb.addWorksheet((t.sheet ?? title).replace(/[\\/?*[\]:]/g, " ").slice(0, 31), { views: [{ state: "frozen", ySplit: pre + 1 }] });
@@ -124,7 +123,7 @@ const isCfb = (b: Buffer) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && 
 
 /**
  * 셀러·공급처가 실제로 주고받는 표 파일을 모두 읽는다:
- * xlsx·xlsm, 비밀번호 걸린 xlsx, 옛 xls, xls 이름의 HTML 표(관리자 화면 내려받기), CSV·TSV(UTF-8·CP949).
+ * xlsx·xlsm, 비밀번호 걸린 xlsx, xls 이름의 HTML 표(관리자 화면 내려받기), CSV·TSV(UTF-8·CP949).
  */
 export async function readBook(buf: Buffer, filename: string, password = ""): Promise<Book> {
   if (encryptedParts(buf)) buf = decryptOffice(buf, password);
@@ -144,10 +143,12 @@ export async function readBook(buf: Buffer, filename: string, password = ""): Pr
       }),
     };
   }
-  if (isCfb(buf)) return { format: "xls", sheets: await readXls(buf) };
+  // shortcut: 옛 xls(BIFF)는 SheetJS 공식 배포처(cdn.sheetjs.com)가 열려야 읽을 수 있다. 그때 여기서 읽는다.
+  if (isCfb(buf)) throw new Error("옛 엑셀(xls) 파일이에요. 엑셀에서 '다른 이름으로 저장 → Excel 통합 문서(xlsx)'로 바꿔 올려 주세요");
   if (buf.includes(0)) throw new Error("엑셀(xlsx·xls)이나 CSV 파일만 올릴 수 있어요");
   const { text, cp949 } = decodeText(buf);
-  if (/<table[\s>]/i.test(text)) return { format: "xls", sheets: parseHtmlTables(text) };
+  // HTML 표로 된 'xls'는 받는 쪽도 대개 xlsx 를 받으니 내보낼 때는 xlsx 로 만든다.
+  if (/<table[\s>]/i.test(text)) return { format: "xlsx", sheets: parseHtmlTables(text) };
   const first = text.split(/\r?\n/, 1)[0];
   const delim = (first.match(/\t/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? "\t" : ",";
   return { format: cp949 ? "csv-cp949" : "csv", sheets: [{ name: filename.replace(/\.\w+$/, ""), rows: parseCsv(text, delim) }] };
@@ -217,15 +218,6 @@ export function parseHtmlTables(html: string) {
         return [unescapeHtml(m[3]), ...Array(Math.max(0, span - 1)).fill("")];
       })),
   }));
-}
-
-// ── 옛 xls(BIFF) ──
-// shortcut: 옛 xls 읽기·쓰기는 SheetJS(공식 배포처 cdn.sheetjs.com)가 있어야 한다. 허용되면 여기만 채운다.
-async function readXls(_buf: Buffer): Promise<{ name: string; rows: string[][] }[]> {
-  throw new Error("옛 엑셀(xls) 파일이에요. 엑셀에서 '다른 이름으로 저장 → xlsx'로 바꿔 올려 주세요");
-}
-async function writeXls(_lines: unknown[][], _sheet: string): Promise<Buffer> {
-  throw new Error("옛 엑셀(xls)로 내보내기는 아직 준비 중이에요. 공급처 양식 형식을 xlsx 로 바꿔 주세요");
 }
 
 // ── CP949 쓰기: TextDecoder("euc-kr") 표를 거꾸로 만들어 쓴다(새 의존성 없이). ──
