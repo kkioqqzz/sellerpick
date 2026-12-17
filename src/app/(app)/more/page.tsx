@@ -23,7 +23,7 @@ export default async function More() {
   const s = await requireSeller();
   const [credits, auto, suppliers, [conn]] = await Promise.all([
     withSeller(s.id, (tx) => balance(tx, s.id)), getAutomation(s.id), listSuppliers(s.id),
-    withSeller(s.id, (tx) => tx`select test_mode, access_token_enc from store_connections where seller_id = ${s.id} and platform = 'temu'`),
+    withSeller(s.id, (tx) => tx`select count(*)::int as n from store_connections where not test_mode`),
   ]);
   const claims = suppliers.reduce((n, x) => n + (x.claims_krw > 0 ? 1 : 0), 0);
   const pro = hasFeature(s.plan, "autoOrder");
@@ -45,8 +45,8 @@ export default async function More() {
       </div>
 
       <div className="panel sec">
-        <Row href="/settings" title="테무 연결"
-          right={!conn?.access_token_enc || conn.test_mode ? <span className="dot red">테스트 모드</span> : <span className="dot green">연결됨</span>} />
+        <Row href="/settings" title="판매처 연결" sub="테무·쿠팡·스마트스토어"
+          right={conn.n ? <span className="dot green">{conn.n}곳 연결됨</span> : <span className="dot red">테스트 모드</span>} />
         <Row href="/cs/setup" title="AI 상담 정보" />
         {isAdmin(s.email) && <Row href="/admin" title="운영" sub="크레딧 충전·요금제 변경" />}
       </div>

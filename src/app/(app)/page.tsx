@@ -18,7 +18,9 @@ export default async function Home() {
   const [products, credits, orders, handoffs, auto, [conn]] = await Promise.all([
     listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), hasFeature(s.plan, "orderSync") ? listOrders(s.id) : [],
     unreadHandoffs(s.id), getAutomation(s.id),
-    withSeller(s.id, (tx) => tx`select test_mode, last_sync_at, last_sync_error from store_connections where seller_id = ${s.id} and platform = 'temu'`),
+    withSeller(s.id, (tx) => tx`
+      select count(*)::int as n, max(last_sync_at) as last_sync_at, string_agg(platform || ': ' || last_sync_error, ' / ') as last_sync_error
+      from store_connections where not test_mode`),
   ]);
   const payHolds = orders.filter((o) => o.pay_hold_reason && !o.payout_id && o.status === "ordered");
   const newOrders = orders.filter((o) => o.status === "new").length;
@@ -35,7 +37,7 @@ export default async function Home() {
   const todos: Todo[] = [
     (late || soon) && { title: late ? "발송 기한 지난 주문" : "오늘 발송 마감", sub: late ? `${late}건이 테무 발송 기한을 넘겼어요${soon ? ` · 오늘 마감 ${soon}건` : ""}` : `${soon}건이 24시간 안에 발송돼야 해요`, href: "/orders", cta: "확인하기" },
     handoffs && { title: "고객 상담 답하기", sub: `${handoffs}건이 셀러님 답을 기다려요`, href: "/cs", cta: "답하기" },
-    pushFailed && { title: "송장 다시 등록", sub: `테무에 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인하기" },
+    pushFailed && { title: "송장 다시 등록", sub: `판매처에 송장 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인하기" },
     newOrders && { title: "새 주문 발주", sub: `${newOrders}건이 승인을 기다려요`, href: "/orders", cta: "발주하기" },
     payHolds.length && { title: "보류된 지급 확인", sub: `${payHolds.length}건 · ${payHolds[0].pay_hold_reason}`,
       href: payHolds[0].supplier_id ? `/suppliers/${payHolds[0].supplier_id}` : "/orders", cta: "확인하기" },
@@ -46,7 +48,7 @@ export default async function Home() {
   ].filter((x): x is Todo => !!x);
   const [next, ...rest] = todos;
   const syncBad = !!conn?.last_sync_error;
-  const live = conn && !conn.test_mode;
+  const live = conn.n > 0;
 
   return (
     <>
@@ -54,7 +56,7 @@ export default async function Home() {
         <img src="/logo.svg" alt="" width={40} height={32} />
         <div style={{ flex: 1 }}>
           <h1>{s.name}</h1>
-          <span className={`dot ${live ? "green" : ""}`}>{live ? "테무 연결됨" : "테스트 모드"}</span>
+          <span className={`dot ${live ? "green" : ""}`}>{live ? `판매처 ${conn.n}곳 연결됨` : "테스트 모드"}</span>
         </div>
         <Link className="ib" href="/more" aria-label="더보기"><I name="gear" /></Link>
       </div>
@@ -93,7 +95,7 @@ export default async function Home() {
 
         <Link className="sline" href={hasFeature(s.plan, "orderSync") ? "/automation" : "/credits"}>
           <span className="t">
-            <b>{syncBad ? "테무 주문 수집이 멈췄어요" : hasFeature(s.plan, "orderSync") ? `자동 발주 ${auto.auto_order ? "켜짐" : "꺼짐"} · 자동 지급 ${auto.auto_pay ? "켜짐" : "꺼짐"}` : `${PLANS[s.plan].name} 요금제`}</b>
+            <b>{syncBad ? "주문 수집이 멈췄어요" : hasFeature(s.plan, "orderSync") ? `자동 발주 ${auto.auto_order ? "켜짐" : "꺼짐"} · 자동 지급 ${auto.auto_pay ? "켜짐" : "꺼짐"}` : `${PLANS[s.plan].name} 요금제`}</b>
             <small>
               {syncBad ? `${conn.last_sync_error} · ` : live && conn.last_sync_at ? `주문 수집 ${time(conn.last_sync_at)} · ` : ""}크레딧 {credits} · {PLANS[s.plan].name} {won(PLANS[s.plan].priceKrw)}/월
             </small>

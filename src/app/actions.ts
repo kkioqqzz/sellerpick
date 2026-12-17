@@ -8,7 +8,8 @@ import { adminGrantCredits, adminSetPlan } from "@/lib/admin";
 import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
 import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
 import { withSeller } from "@/lib/db";
-import { encrypt } from "@/lib/crypto";
+import { decrypt, encrypt } from "@/lib/crypto";
+import { checkMarket } from "@/lib/markets";
 import { deleteAccount, requestPasswordReset, resetPassword } from "@/lib/ops";
 import { applyConcept, type Detail } from "@/lib/detail-page";
 import { readDocText } from "@/lib/doc-text";
@@ -16,7 +17,7 @@ import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
 import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
+  approveOrders, cancelOrder, createTestOrder, linkOrderProduct, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
 } from "@/lib/orders";
 import {
   changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, referenceDetail, reviseDetail, savePitch, updateProduct,
@@ -296,6 +297,34 @@ export async function saveTemuAction(f: FormData) {
   });
 }
 
+/**
+ * 쿠팡·스마트스토어 연결. 비밀값은 바꿀 때만 넣으면 되고(비우면 저장된 값 유지), 암호화해서 저장한다.
+ * 테스트 모드를 끄면 저장 전에 판매처에 한 번 물어봐서 키가 맞는지 확인한다.
+ */
+export async function saveMarketAction(platform: "coupang" | "naver", f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/settings#${platform}`, async () => {
+    if (platform !== "coupang" && platform !== "naver") throw new Error("없는 판매처예요");
+    const days = Math.max(1, Math.min(int(f, "shipmentLimitDay") ?? 2, 30));
+    const testMode = f.get("testMode") === "on";
+    const [old] = await withSeller(s.id, (tx) => tx`select creds_enc from store_connections where platform = ${platform}`);
+    const prev = old?.creds_enc ? JSON.parse(decrypt(old.creds_enc)) : {};
+    const keys = platform === "coupang" ? ["vendorId", "accessKey", "secretKey"] : ["clientId", "clientSecret"];
+    const creds = Object.fromEntries(keys.map((k) => [k, str(f, k) || prev[k] || ""]));
+    if (!testMode) {
+      if (keys.some((k) => !creds[k])) throw new Error("실제로 연결하려면 칸을 모두 채워 주세요");
+      await checkMarket(platform, creds);
+    }
+    await withSeller(s.id, (tx) => tx`
+      insert into store_connections (seller_id, platform, creds_enc, shipment_limit_day, test_mode)
+      values (${s.id}, ${platform}, ${encrypt(JSON.stringify(creds))}, ${days}, ${testMode})
+      on conflict (seller_id, platform) do update set
+        creds_enc = excluded.creds_enc, shipment_limit_day = excluded.shipment_limit_day, test_mode = excluded.test_mode,
+        last_sync_error = null, updated_at = now()`);
+    return `/settings?saved=1#${platform}`;
+  });
+}
+
 // ── 2단계: 공급사·주문 ──
 
 export async function createSupplierAction(f: FormData) {
@@ -342,6 +371,16 @@ export async function approveOrdersAction(f: FormData) {
     const r = await approveOrders(s.id, s.plan, ids);
     if (r.skipped.length) throw new Error(`${r.sent}건 발주했어요. 공급사가 안 정해진 상품은 건너뛰었어요: ${r.skipped.join(", ")}`);
     return `/orders?approved=${r.sent}`;
+  });
+}
+
+export async function linkProductAction(orderId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => {
+    const productId = str(f, "productId");
+    if (!productId) throw new Error("이을 상품을 골라 주세요");
+    await linkOrderProduct(s.id, orderId, productId);
+    return "/orders?linked=1";
   });
 }
 

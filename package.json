@@ -18,6 +18,7 @@
     "@fontsource/jua": "^5.3.1",
     "@fontsource/nanum-myeongjo": "^5.3.1",
     "@fontsource/poppins": "^5.3.1",
+    "bcryptjs": "^3.0.3",
     "cfb": "^1.2.2",
     "html-to-image": "^1.11.13",
     "next": "^16.5.1",

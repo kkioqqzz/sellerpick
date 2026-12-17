@@ -52,7 +52,7 @@ export async function visitorConversation(sellerId: string, token: string | unde
 
 // 주문번호와 받는 분 연락처 끝 4자리가 둘 다 맞을 때만 주문 상태를 알려 준다(주소·이름은 안 알려 줌).
 async function lookupOrder(sellerId: string, text: string): Promise<string | null> {
-  const sns = text.match(/(PO-)?\d{3}-\d{8,}|TEST-(PO-)?\d+/g);
+  const sns = text.match(/(PO-)?\d{3}-\d{8,}|TEST-(PO-)?\d+|(?<!\d)\d{10,20}(?!\d)/g); // 테무·쿠팡·스마트스토어 주문번호
   const last4s = text.match(/(?<!\d)\d{4}(?!\d)/g);
   if (!sns || !last4s) return null;
   const rows = await withSeller(sellerId, (tx) => tx`
