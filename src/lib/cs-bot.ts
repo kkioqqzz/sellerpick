@@ -33,10 +33,8 @@ ${orderInfo ?? "(조회 안 됨)"}`;
   const messages = history.slice(-12).map((m) => ({ role: m.role === "customer" ? ("user" as const) : ("assistant" as const), content: m.body }));
   while (messages[0]?.role === "assistant") messages.shift(); // 대화는 고객 말로 시작해야 한다
   const res = await client.beta.messages.parse({
-    model: "claude-opus-5-5",
+    model: "claude-haiku-5-5", // 짧은 답이라 Haiku 5.5로 충분하고 1번 약 1원. 크레딧 없이 요금제에 넣은 전제(plans.ts)
     max_tokens: 2000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
     output_config: { effort: "low", format: betaZodOutputFormat(BotReply) },
     system: [{ type: "text", text: RULES }, { type: "text", text: info }],
     messages,

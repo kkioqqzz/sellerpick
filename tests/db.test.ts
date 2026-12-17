@@ -56,19 +56,19 @@ describe("셀러 데이터 분리", () => {
 });
 
 describe("크레딧과 상세페이지", () => {
-  it("생성하면 1 차감, 실패하면 돌려주고, 0이면 막는다", async () => {
+  it("가입 선물 2개분 + 무료 첫 달 1개분, 실패하면 돌려주고, 모자라면 막는다", async () => {
     const s = await signUp("c@test.kr", "pw-cccc", "C");
     const pid = await createManual(s, fields);
     const bal = () => withSeller(s, (tx) => balance(tx, s));
-    expect(await bal()).toBe(3);
+    expect(await bal()).toBe(40);
 
-    await generateDetail(s, "free", pid);
-    expect(await bal()).toBe(2);
+    await generateDetail(s, "free", pid); // 이번 달 요금제 20이 먼저 들어오고 20을 쓴다
+    expect(await bal()).toBe(40);
     expect((await getProduct(s, pid))!.status).toBe("generated");
 
     vi.mocked(generateDetailPage).mockRejectedValueOnce(new Error("api down"));
     await expect(generateDetail(s, "free", pid)).rejects.toThrow("api down");
-    expect(await bal()).toBe(2);
+    expect(await bal()).toBe(40);
 
     await generateDetail(s, "free", pid);
     await generateDetail(s, "free", pid);
@@ -84,14 +84,14 @@ describe("상세페이지 고치기", () => {
     await expect(reviseDetail(s, pid, "더 짧게")).rejects.toThrow(/더 고칠 수 없어요/); // 만들기 전
     await generateDetail(s, "free", pid);
     const bal = () => withSeller(s, (tx) => balance(tx, s));
-    expect(await bal()).toBe(2);
+    expect(await bal()).toBe(40);
 
     await reviseDetail(s, pid, "첫 줄을 선물하는 사람 입장으로");
     let p = (await getProduct(s, pid))!;
     expect(p.detail!.hook.why).toBe("첫 줄을 선물하는 사람 입장으로");
     expect(p.revisions).toBe(1);
     expect(p.pitch).toBe("선물용");
-    expect(await bal()).toBe(2);
+    expect(await bal()).toBe(40);
 
     await changeDetail(s, pid, (d) => setTextAt(d, "points.1.title", "꿀을 더했어요"));
     await changeDetail(s, pid, (d) => ({ ...d, order: arrange(orderOf(d), "faq", "hide") }));
@@ -150,7 +150,7 @@ describe("사진 몇 장 + 짧은 설명", () => {
     expect(after.images).toHaveLength(2);
     expect(after.detail!.hero.imageIndex).toBe(1);
     expect(after.detail!.shots).toEqual([]);
-    expect(await bal()).toBe(before - 1);
+    expect(await bal()).toBe(before - 4);
     await expect(makeShots(s, "free", pid)).rejects.toThrow("만들 연출 컷이 없어요");
   });
 });
@@ -195,5 +195,37 @@ describe("초대 코드", () => {
       await rewardInviter(await signUp(`cap-${i}@test.kr`, "pw-xxxx", "F", code), "activated");
     }
     expect(await withSeller(a, (tx) => balance(tx, a))).toBe(SIGNUP_BONUS_CREDITS + INVITE.activated * INVITE.monthlyCap);
+  });
+});
+
+describe("요금제 크레딧", () => {
+  it("달마다 들어오고, 안 쓴 요금제 크레딧만 다음 달에 사라지며, 올리면 차이만 더 들어온다", async () => {
+    const { monthlyTopUp, spend, grant } = await import("@/lib/credits");
+    const s = await signUp("plan@test.kr", "pw-pppp", "P"); // 가입 선물 40
+    const bal = () => withSeller(s, (tx) => balance(tx, s));
+    const top = (plan: "free" | "standard" | "pro") => withSeller(s, (tx) => monthlyTopUp(tx, s, plan));
+    const lastMonth = () => sql`update credit_ledger set created_at = created_at - interval '40 days' where seller_id = ${s}`;
+
+    await top("standard");
+    await top("standard"); // 같은 달에 두 번 불러도 한 번만
+    expect(await bal()).toBe(240);
+    await withSeller(s, (tx) => spend(tx, s, 50, "테스트"));
+
+    await lastMonth();
+    await top("standard"); // 남은 요금제 150은 사라지고 새로 200
+    expect(await bal()).toBe(240);
+
+    await top("pro"); // 달 중간에 올리면 차이 200만
+    expect(await bal()).toBe(440);
+    await top("standard"); // 내려도 이번 달 건 그대로
+    expect(await bal()).toBe(440);
+
+    // 요금제 크레딧보다 더 쓰면 선물·충전분에서 나간 것이라 다음 달에 없앨 게 없다
+    await withSeller(s, (tx) => grant(tx, s, 100, "충전", undefined, "buy"));
+    await withSeller(s, (tx) => spend(tx, s, 450, "테스트"));
+    expect(await bal()).toBe(90);
+    await lastMonth();
+    await top("free");
+    expect(await bal()).toBe(110);
   });
 });
