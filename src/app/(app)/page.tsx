@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
-import { balance } from "@/lib/credits";
+import { balance, monthlyTopUp } from "@/lib/credits";
 import { listProducts } from "@/lib/products";
 import { PLANS, hasFeature } from "@/lib/plans";
 import { listOrders } from "@/lib/orders";
@@ -16,7 +16,7 @@ const time = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/
 export default async function Home() {
   const s = await requireSeller();
   const [products, credits, orders, handoffs, auto, [conn]] = await Promise.all([
-    listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), hasFeature(s.plan, "orderSync") ? listOrders(s.id) : [],
+    listProducts(s.id), withSeller(s.id, async (tx) => (await monthlyTopUp(tx, s.id, s.plan), balance(tx, s.id))), hasFeature(s.plan, "orderSync") ? listOrders(s.id) : [],
     unreadHandoffs(s.id), getAutomation(s.id),
     withSeller(s.id, (tx) => tx`select test_mode, last_sync_at, last_sync_error from store_connections where seller_id = ${s.id} and platform = 'temu'`),
   ]);

@@ -14,7 +14,8 @@ const { createSupplier, listSuppliers } = await import("@/lib/suppliers");
 const { approveOrders, cancelOrder, createTestOrder, listOrders, markPaid, resolveClaim, submitTracking } = await import("@/lib/orders");
 const { addDeposit, saveAutomation, setTrusted } = await import("@/lib/automation");
 const { customerSays, getCsSettings, listConversations, saveCsSettings, sellerReply, shopBySlug, visitorConversation } = await import("@/lib/cs");
-const { balance, grant } = await import("@/lib/credits");
+const { balance } = await import("@/lib/credits");
+const { SIGNUP_BONUS_CREDITS } = await import("@/lib/plans");
 
 afterAll(() => sql.end());
 const base = { priceKrw: 12900, stock: 5, images: [], sourceText: "" };
@@ -126,7 +127,7 @@ describe("AI 상담봇", () => {
     await expect(saveCsSettings(s, { enabled: true, store_name: "", shipping_info: "", return_policy: "", hours: "", extra_faq: "" })).rejects.toThrow(/배송 안내/);
   });
 
-  it("답하면 크레딧 1, 주문 조회는 연락처 끝 4자리가 맞을 때만, 넘기면 셀러에게 간다", async () => {
+  it("AI 답은 크레딧을 안 쓰고, 주문 조회는 연락처 끝 4자리가 맞을 때만, 넘기면 셀러에게 간다", async () => {
     const { s } = await setup("cs1@test.kr");
     await saveCsSettings(s, { enabled: true, store_name: "협이상회", shipping_info: "2~3일", return_policy: "7일 이내", hours: "평일 10~18", extra_faq: "" });
     const shop = (await shopBySlug((await getCsSettings(s)).public_slug))!;
@@ -136,8 +137,7 @@ describe("AI 상담봇", () => {
 
     const token = await customerSays(s, undefined, "배송 얼마나 걸려요?");
     expect(token).toBeTruthy();
-    expect(await withSeller(s, (tx) => balance(tx, s))).toBe(2);
-    await withSeller(s, (tx) => grant(tx, s, 10, "테스트 충전"));
+    expect(await withSeller(s, (tx) => balance(tx, s))).toBe(SIGNUP_BONUS_CREDITS);
 
     await customerSays(s, token, `주문 ${sn} 어디쯤 왔나요? 연락처 끝 9999`);
     let conv = (await visitorConversation(s, token))!;
@@ -153,10 +153,11 @@ describe("AI 상담봇", () => {
     const [c] = await listConversations(s);
     expect(c).toMatchObject({ status: "handoff", handoff_reason: "환불 요청", seller_unread: true });
 
-    // 넘어간 뒤 고객 말엔 봇이 답하지 않고(크레딧 그대로), 셀러가 답한다
-    const before = await withSeller(s, (tx) => balance(tx, s));
+    // 넘어간 뒤 고객 말엔 봇이 답하지 않고, 셀러가 답한다
+    const bots = conv.messages.filter((m) => m.role === "bot").length;
     await customerSays(s, token, "언제 답 와요?");
-    expect(await withSeller(s, (tx) => balance(tx, s))).toBe(before);
+    expect((await visitorConversation(s, token))!.messages.filter((m) => m.role === "bot")).toHaveLength(bots);
+    expect(await withSeller(s, (tx) => balance(tx, s))).toBe(SIGNUP_BONUS_CREDITS);
     await sellerReply(s, c.id, "내일 환불해 드릴게요", true);
     conv = (await visitorConversation(s, token))!;
     expect(conv.messages.at(-1)).toMatchObject({ role: "seller", body: "내일 환불해 드릴게요" });

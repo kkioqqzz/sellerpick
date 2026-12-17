@@ -13,7 +13,7 @@ export const listSellersForAdmin = () => sql<{ id: string; email: string; name: 
 
 export async function adminGrantCredits(sellerId: string, amount: number, reason: string) {
   if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 100000) throw new Error("크레딧 수를 확인해 주세요");
-  await withSeller(sellerId, (tx) => grant(tx, sellerId, amount, reason || (amount > 0 ? "계좌이체 충전" : "운영자 차감")));
+  await withSeller(sellerId, (tx) => grant(tx, sellerId, amount, reason || (amount > 0 ? "계좌이체 충전" : "운영자 차감"), undefined, "buy"));
 }
 
 export async function adminSetPlan(sellerId: string, plan: string) {
