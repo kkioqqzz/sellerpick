@@ -221,4 +221,4 @@ const markFailed = (sellerId: string, id: string, msg: string) =>
     update products set status = 'upload_failed', temu_error = ${msg.slice(0, 500)}, updated_at = now() where id = ${id}`);
 
 export const sellerPlan = async (sellerId: string) =>
-  ((await sql`select plan from sellers where id = ${sellerId}`)[0]?.plan ?? "free") as PlanId;
+  ((await sql`select case when plan_until < now() then 'free' else plan end as plan from sellers where id = ${sellerId}`)[0]?.plan ?? "free") as PlanId;

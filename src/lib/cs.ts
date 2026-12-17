@@ -52,13 +52,13 @@ export async function visitorConversation(sellerId: string, token: string | unde
 
 // 주문번호와 받는 분 연락처 끝 4자리가 둘 다 맞을 때만 주문 상태를 알려 준다(주소·이름은 안 알려 줌).
 async function lookupOrder(sellerId: string, text: string): Promise<string | null> {
-  const sns = text.match(/(PO-)?\d{3}-\d{8,}|TEST-(PO-)?\d+/g);
+  const sns = text.match(/(PO-)?\d{3}-\d{8,}|TEST-(PO-)?\d+|(?<!\d)\d{10,20}(?!\d)/g); // 테무·쿠팡·스마트스토어 주문번호
   const last4s = text.match(/(?<!\d)\d{4}(?!\d)/g);
   if (!sns || !last4s) return null;
   const rows = await withSeller(sellerId, (tx) => tx`
     select o.temu_order_sn, o.goods_name, o.status, o.recipient_enc, o.cancel_reason, po.status as po_status, po.carrier, po.tracking_number
     from orders o left join purchase_orders po on po.order_id = o.id
-    where o.temu_order_sn = any(${sns}) or o.temu_parent_order_sn = any(${sns})`);
+    where (o.temu_order_sn = any(${sns}) or o.temu_parent_order_sn = any(${sns})) and o.recipient_purged_at is null`);
   const ok = rows.filter((r) => last4s.includes(JSON.parse(decrypt(r.recipient_enc)).phone.replace(/\D/g, "").slice(-4)));
   if (!ok.length) return "주문번호나 연락처 끝 4자리가 맞지 않아 조회하지 못함";
   return ok.map((r) => {

@@ -4,7 +4,8 @@ import { maskRecipient } from "./mask";
 import { sendMail } from "./mailer";
 import { hasFeature, type PlanId } from "./plans";
 import { linkUrl } from "./suppliers";
-import { appCreds, confirmShipment, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds } from "./temu";
+import type { Recipient } from "./temu";
+import { PLATFORMS as PLATFORM_NAMES, credsOf, market, type MarketCreds, type MarketOrderLine, type Platform } from "./markets";
 import { autoOrderCandidates, autoPay } from "./automation";
 
 export type OrderRow = {
@@ -13,71 +14,110 @@ export type OrderRow = {
   product_id: string | null; supplier_id: string | null; supplier_name: string | null;
   po_id: string | null; po_status: "sent" | "shipped" | "pushed" | "push_failed" | "canceled" | null;
   carrier: string | null; tracking_number: string | null; push_error: string | null; cost_krw: number | null;
-  pay_hold_reason: string | null; payout_id: string | null; cancel_reason: string | null;
+  pay_hold_reason: string | null; payout_id: string | null; cancel_reason: string | null; ship_by: Date;
+  platform: Platform; temu_goods_id: string | null;
 };
+
+/** 테무 발송 기한. 아직 공급사가 안 보낸 주문만: 지났으면 late, 24시간 안이면 soon. */
+export function shipUrgency(o: Pick<OrderRow, "status" | "po_status" | "ship_by">, now = Date.now()): "late" | "soon" | null {
+  const open = o.status === "new" || (o.status === "ordered" && o.po_status === "sent");
+  if (!open) return null;
+  const left = new Date(o.ship_by).getTime() - now;
+  return left < 0 ? "late" : left < 864e5 ? "soon" : null;
+}
 
 export const CARRIERS = ["CJ대한통운", "한진택배", "롯데택배", "우체국택배", "로젠택배", "경동택배", "대신택배", "일양로지스", "합동택배", "CU편의점택배", "GS Postbox"];
 
 export const listOrders = (sellerId: string) =>
   withSeller(sellerId, (tx) => tx<OrderRow[]>`
     select o.*, coalesce(po.supplier_id, p.supplier_id) as supplier_id, s.name as supplier_name,
-      po.id as po_id, po.status as po_status, po.carrier, po.tracking_number, po.push_error, po.cost_krw,
-      po.pay_hold_reason, po.payout_id
+      po.id as po_id, po.status as po_status, po.carrier, po.tracking_number, po.push_error,
+      coalesce(po.cost_krw, p.cost_krw * o.quantity) as cost_krw, po.pay_hold_reason, po.payout_id,
+      coalesce(o.ship_by, o.ordered_at + make_interval(days => coalesce(sc.shipment_limit_day, 2))) as ship_by
     from orders o
     left join purchase_orders po on po.order_id = o.id
     left join products p on p.id = o.product_id
+    left join store_connections sc on sc.platform = o.platform
     left join suppliers s on s.id = coalesce(po.supplier_id, p.supplier_id)
     order by o.ordered_at desc limit 300`);
 
-async function temuCredsFor(tx: Tx, sellerId: string): Promise<TemuCreds | null> {
-  const [c] = await tx`select * from store_connections where seller_id = ${sellerId} and platform = 'temu'`;
-  return c && !c.test_mode && c.access_token_enc ? appCreds(decrypt(c.access_token_enc)) : null;
+type ConnRow = { platform: Platform; test_mode: boolean; access_token_enc: string | null; creds_enc: string | null };
+
+/** 실제로 연결된(테스트 모드 아닌) 판매처들. */
+async function liveMarkets(tx: Tx): Promise<MarketCreds[]> {
+  const rows = await tx<ConnRow[]>`select platform, test_mode, access_token_enc, creds_enc from store_connections`;
+  return rows.map((c) => credsOf({
+    platform: c.platform, test_mode: c.test_mode,
+    access_token: c.access_token_enc ? decrypt(c.access_token_enc) : null, creds: c.creds_enc ? JSON.parse(decrypt(c.creds_enc)) : null,
+  })).filter((m): m is MarketCreds => !!m);
 }
 
-async function insertOrder(tx: Tx, sellerId: string, o: {
-  parentOrderSn: string; orderSn: string; goodsId: string | null; skuId: string | null; productId: string | null;
-  goodsName: string; spec: string; quantity: number; recipient: Recipient; isTest: boolean; orderedAt?: Date;
+/** 주문을 넣는다. 상품은 직접 준 것 → 테무 상품번호 → 셀러가 이어 둔 판매처 상품번호 순으로 찾는다. */
+async function insertOrder(tx: Tx, sellerId: string, platform: Platform, o: Omit<MarketOrderLine, "shipBy" | "ref" | "orderedAt"> & {
+  productId: string | null; isTest: boolean; orderedAt?: Date; shipBy?: Date | null; ref?: MarketOrderLine["ref"];
 }) {
   const r = await tx`
-    insert into orders (seller_id, temu_parent_order_sn, temu_order_sn, temu_goods_id, temu_sku_id, product_id,
-      goods_name, spec, quantity, recipient_enc, recipient_masked, is_test, ordered_at)
-    values (${sellerId}, ${o.parentOrderSn}, ${o.orderSn}, ${o.goodsId}, ${o.skuId},
-      coalesce(${o.productId}::uuid, (select id from products where temu_goods_id = ${o.goodsId} limit 1)),
+    insert into orders (seller_id, platform, temu_parent_order_sn, temu_order_sn, temu_goods_id, temu_sku_id, product_id,
+      goods_name, spec, quantity, recipient_enc, recipient_masked, is_test, ordered_at, ship_by, market_ref)
+    values (${sellerId}, ${platform}, ${o.parentOrderSn}, ${o.orderSn}, ${o.goodsId}, ${o.skuId},
+      coalesce(${o.productId}::uuid,
+        (select id from products where ${platform} = 'temu' and temu_goods_id = ${o.goodsId} limit 1),
+        (select product_id from product_links where platform = ${platform} and market_goods_id = ${o.goodsId})),
       ${o.goodsName}, ${o.spec}, ${o.quantity}, ${encrypt(JSON.stringify(o.recipient))}, ${maskRecipient(o.recipient)},
-      ${o.isTest}, ${o.orderedAt ?? new Date()})
-    on conflict (seller_id, temu_order_sn) do nothing`;
+      ${o.isTest}, ${o.orderedAt ?? new Date()}, ${o.shipBy ?? null}, ${tx.json(o.ref ?? {})})
+    on conflict (seller_id, platform, temu_order_sn) do nothing`;
   return r.count;
 }
 
-/** 테무에서 미발송 주문을 가져온다. 이미 있는 주문번호는 건너뛴다. 연결 전(테스트 모드)이면 0. */
-export async function syncOrders(sellerId: string, plan: PlanId): Promise<number> {
-  if (!hasFeature(plan, "orderSync")) throw new Error("주문 수집은 스탠다드 요금제부터 쓸 수 있어요");
-  const creds = await withSeller(sellerId, (tx) => temuCredsFor(tx, sellerId));
-  if (!creds) return 0;
-  try {
-    const added = await pullOrders(sellerId, creds);
-    await syncCancellations(sellerId, creds);
-    await withSeller(sellerId, (tx) => tx`
-      update store_connections set last_sync_at = now(), last_sync_error = null where seller_id = ${sellerId} and platform = 'temu'`);
-    await runAutoOrder(sellerId, plan);
-    return added;
-  } catch (e) {
-    await withSeller(sellerId, (tx) => tx`
-      update store_connections set last_sync_error = ${(e as Error).message.slice(0, 300)} where seller_id = ${sellerId} and platform = 'temu'`);
-    throw e;
-  }
+/**
+ * 판매처 상품을 셀러픽 상품에 잇는다(쿠팡·네이버 상품은 셀러픽 밖에서 올린 것이라 공급사를 모름).
+ * 같은 판매처 상품의 다른 새 주문에도 바로 붙이고, 다음 주문부터는 자동으로 붙는다.
+ */
+export async function linkOrderProduct(sellerId: string, orderId: string, productId: string) {
+  await withSeller(sellerId, async (tx) => {
+    const [o] = await tx`select platform, temu_goods_id from orders where id = ${orderId} and status = 'new'`;
+    const [p] = await tx`select id from products where id = ${productId}`;
+    if (!o || !p) throw new Error("주문이나 상품을 찾을 수 없어요");
+    await tx`update orders set product_id = ${productId} where id = ${orderId}`;
+    if (!o.temu_goods_id) return;
+    await tx`
+      insert into product_links (seller_id, platform, market_goods_id, product_id) values (${sellerId}, ${o.platform}, ${o.temu_goods_id}, ${productId})
+      on conflict (seller_id, platform, market_goods_id) do update set product_id = excluded.product_id`;
+    await tx`update orders set product_id = ${productId} where platform = ${o.platform} and temu_goods_id = ${o.temu_goods_id} and status = 'new'`;
+  });
 }
 
-async function pullOrders(sellerId: string, creds: TemuCreds) {
-  const lines = await fetchUnshippedOrders(creds, new Date(Date.now() - 14 * 864e5));
-  const known = new Set((await withSeller(sellerId, (tx) => tx`select temu_order_sn from orders`)).map((r) => r.temu_order_sn));
-  const recipients = new Map<string, Recipient>();
+/**
+ * 연결된 판매처마다 새 주문을 가져오고 취소를 반영한다. 한 판매처가 실패해도 나머지는 계속하고,
+ * 실패는 그 판매처 연결에 남긴다. 연결된 곳이 없으면(모두 테스트 모드) 0.
+ */
+export async function syncOrders(sellerId: string, plan: PlanId): Promise<number> {
+  if (!hasFeature(plan, "orderSync")) throw new Error("주문 수집은 스탠다드 요금제부터 쓸 수 있어요");
+  const markets = await withSeller(sellerId, liveMarkets);
   let added = 0;
-  for (const l of lines.filter((l) => !known.has(l.orderSn))) {
-    if (!recipients.has(l.parentOrderSn)) recipients.set(l.parentOrderSn, await fetchRecipient(creds, l.parentOrderSn));
-    added += await withSeller(sellerId, (tx) => insertOrder(tx, sellerId, {
-      ...l, productId: null, recipient: recipients.get(l.parentOrderSn)!, isTest: false,
-    }));
+  const errors: string[] = [];
+  for (const m of markets) {
+    try {
+      added += await pullOrders(sellerId, m);
+      await syncCancellations(sellerId, m);
+      await withSeller(sellerId, (tx) => tx`
+        update store_connections set last_sync_at = now(), last_sync_error = null where platform = ${m.platform}`);
+    } catch (e) {
+      const msg = (e as Error).message.slice(0, 300);
+      errors.push(msg);
+      await withSeller(sellerId, (tx) => tx`update store_connections set last_sync_error = ${msg} where platform = ${m.platform}`);
+    }
+  }
+  if (added) await runAutoOrder(sellerId, plan);
+  if (errors.length && errors.length === markets.length) throw new Error(errors.join(" / "));
+  return added;
+}
+
+async function pullOrders(sellerId: string, m: MarketCreds) {
+  const lines = await market.fetchNew(m, new Date(Date.now() - (m.platform === "temu" ? 14 : 3) * 864e5));
+  let added = 0;
+  for (const l of lines) {
+    added += await withSeller(sellerId, (tx) => insertOrder(tx, sellerId, m.platform, { ...l, productId: null, isTest: false }));
   }
   return added;
 }
@@ -88,7 +128,7 @@ export async function createTestOrder(sellerId: string, plan: PlanId = "free") {
     const [p] = await tx`select id, title, detail, temu_goods_id from products order by (supplier_id is null), created_at desc limit 1`;
     if (!p) throw new Error("상품을 먼저 하나 등록해 주세요");
     const n = Date.now().toString().slice(-8);
-    await insertOrder(tx, sellerId, {
+    await insertOrder(tx, sellerId, "temu", {
       parentOrderSn: `TEST-PO-${n}`, orderSn: `TEST-${n}`, goodsId: p.temu_goods_id, skuId: null, productId: p.id,
       goodsName: p.detail?.goodsName ?? p.title, spec: "기본", quantity: 1, isTest: true,
       recipient: { name: "김테스트", phone: "010-1234-5678", postCode: "06236", address: "서울 강남구 테헤란로 123 4층" },
@@ -194,21 +234,22 @@ export async function submitTracking(sellerId: string, poId: string, carrier: st
   await pushTracking(sellerId, poId).catch(() => {}); // 실패는 push_failed 로 남아 셀러 화면에서 다시 시도
 }
 
-/** 송장을 테무 주문에 등록. 테스트 주문이거나 연결 전이면 실제 호출 없이 등록됨으로 표시한다. */
+/** 송장을 그 주문의 판매처에 등록. 테스트 주문이거나 그 판매처가 연결 전이면 실제 호출 없이 등록됨으로 표시한다. */
 export async function pushTracking(sellerId: string, poId: string) {
   const job = await withSeller(sellerId, async (tx) => {
     const [x] = await tx`
       update purchase_orders po set push_error = null from orders o
       where po.id = ${poId} and o.id = po.order_id and po.status in ('shipped', 'push_failed')
-      returning po.carrier, po.tracking_number, o.temu_parent_order_sn, o.temu_order_sn, o.temu_goods_id, o.temu_sku_id, o.quantity, o.is_test`;
-    return x ? { x, creds: x.is_test ? null : await temuCredsFor(tx, sellerId) } : null;
+      returning po.carrier, po.tracking_number, o.platform, o.market_ref, o.temu_parent_order_sn, o.temu_order_sn,
+        o.temu_goods_id, o.temu_sku_id, o.quantity, o.is_test`;
+    return x ? { x, m: x.is_test ? null : (await liveMarkets(tx)).find((m) => m.platform === x.platform) ?? null } : null;
   });
-  if (!job) throw new Error("송장을 받은 발주만 테무에 등록할 수 있어요");
-  const { x, creds } = job;
+  if (!job) throw new Error("송장을 받은 발주만 판매처에 등록할 수 있어요");
+  const { x, m } = job;
   try {
-    if (creds) await confirmShipment(creds, {
+    if (m) await market.ship(m, {
       parentOrderSn: x.temu_parent_order_sn, orderSn: x.temu_order_sn, goodsId: x.temu_goods_id, skuId: x.temu_sku_id,
-      quantity: x.quantity, carrier: x.carrier, trackingNumber: x.tracking_number,
+      quantity: x.quantity, carrier: x.carrier, trackingNumber: x.tracking_number, ref: x.market_ref,
     });
     await withSeller(sellerId, (tx) => tx`update purchase_orders set status = 'pushed', pushed_at = now() where id = ${poId}`);
   } catch (e) {
@@ -263,16 +304,16 @@ export async function cancelOrder(sellerId: string, orderId: string, reason: str
   });
 }
 
-/** 테무에서 취소된 주문을 찾아 반영한다. */
-async function syncCancellations(sellerId: string, creds: TemuCreds) {
+/** 판매처에서 취소된 주문을 찾아 반영한다(공급사가 아직 안 보낸 것만 확인). */
+async function syncCancellations(sellerId: string, m: MarketCreds) {
   const open = await withSeller(sellerId, (tx) => tx`
-    select o.id, o.temu_parent_order_sn from orders o left join purchase_orders po on po.order_id = o.id
-    where not o.is_test and (o.status = 'new' or (o.status = 'ordered' and po.status = 'sent'))`);
+    select o.id, o.temu_order_sn, o.temu_parent_order_sn, o.market_ref from orders o left join purchase_orders po on po.order_id = o.id
+    where not o.is_test and o.platform = ${m.platform} and (o.status = 'new' or (o.status = 'ordered' and po.status = 'sent'))`);
   if (!open.length) return;
-  const statuses = await fetchOrderStatuses(creds, [...new Set(open.map((o) => o.temu_parent_order_sn as string))]);
+  const gone = await market.canceled(m, open.map((o) => ({ orderSn: o.temu_order_sn, parentOrderSn: o.temu_parent_order_sn, ref: o.market_ref })));
   for (const o of open) {
-    if (statuses.get(o.temu_parent_order_sn) === TEMU_CANCELED) {
-      await cancelOrder(sellerId, o.id, "테무에서 취소됨").catch((e) => console.error("취소 반영 실패", o.id, e));
+    if (gone.has(o.temu_order_sn)) {
+      await cancelOrder(sellerId, o.id, `${PLATFORM_NAMES[m.platform]}에서 취소됨`).catch((e) => console.error("취소 반영 실패", o.id, e));
     }
   }
 }
@@ -306,8 +347,9 @@ export const listPayouts = (sellerId: string, supplierId: string) =>
 /** 주문 수집을 켠 모든 셀러를 돈다(정기 실행용). */
 export async function syncAllSellers() {
   const sellers = await sql`
-    select s.id, s.plan from sellers s join store_connections c on c.seller_id = s.id
-    where c.platform = 'temu' and not c.test_mode and s.plan in ('standard', 'pro')`;
+    select distinct s.id, s.plan from sellers s join store_connections c on c.seller_id = s.id
+    where not c.test_mode and s.plan in ('standard', 'pro')
+      and (s.plan_until is null or s.plan_until > now())`;
   const result: Record<string, number | string> = {};
   for (const s of sellers) {
     try { result[s.id] = await syncOrders(s.id, s.plan); } catch (e) { result[s.id] = (e as Error).message; }
