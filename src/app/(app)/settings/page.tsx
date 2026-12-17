@@ -1,7 +1,7 @@
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
 import { PLANS, type PlanId } from "@/lib/plans";
-import { saveTemuAction } from "../../actions";
+import { deleteAccountAction, saveTemuAction } from "../../actions";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { Toggle } from "@/components/app-frame";
 
@@ -47,8 +47,23 @@ export default async function Settings({ searchParams }: { searchParams: Search 
             ))}
           </tbody>
         </table>
-        <p className="sub small" style={{ marginTop: 8 }}>요금제 변경과 크레딧 충전은 계좌이체 확인 후 운영자가 바로 반영해 드려요.</p>
+        <p className="sub small" style={{ marginTop: 8 }}>
+          {s.plan_until && `지금 요금제는 ${new Date(s.plan_until).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}까지예요. 그 뒤엔 무료로 바뀌고 자동 발주·지급도 멈춰요. `}
+          요금제 변경과 크레딧 충전은 계좌이체 확인 후 운영자가 바로 반영해 드려요.
+        </p>
       </div>
+
+      <details className="card" id="delete">
+        <summary>탈퇴하기</summary>
+        <form action={deleteAccountAction}>
+          <p className="sub small">상품·상세페이지·주문·공급사·상담 기록과 남은 크레딧이 모두 지워지고 되돌릴 수 없어요. 공급사에 미리 보낸 예치금은 공급사와 직접 정리해 주세요.</p>
+          <label htmlFor="delPw">비밀번호</label>
+          <input id="delPw" name="password" type="password" autoComplete="current-password" required />
+          <label htmlFor="delConfirm">확인을 위해 &apos;탈퇴&apos;라고 적어 주세요</label>
+          <input id="delConfirm" name="confirm" autoComplete="off" required />
+          <button className="btn block" style={{ marginTop: 16 }}>모든 데이터 지우고 탈퇴</button>
+        </form>
+      </details>
     </>
   );
 }

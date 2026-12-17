@@ -58,7 +58,7 @@ async function lookupOrder(sellerId: string, text: string): Promise<string | nul
   const rows = await withSeller(sellerId, (tx) => tx`
     select o.temu_order_sn, o.goods_name, o.status, o.recipient_enc, o.cancel_reason, po.status as po_status, po.carrier, po.tracking_number
     from orders o left join purchase_orders po on po.order_id = o.id
-    where o.temu_order_sn = any(${sns}) or o.temu_parent_order_sn = any(${sns})`);
+    where (o.temu_order_sn = any(${sns}) or o.temu_parent_order_sn = any(${sns})) and o.recipient_purged_at is null`);
   const ok = rows.filter((r) => last4s.includes(JSON.parse(decrypt(r.recipient_enc)).phone.replace(/\D/g, "").slice(-4)));
   if (!ok.length) return "주문번호나 연락처 끝 4자리가 맞지 않아 조회하지 못함";
   return ok.map((r) => {

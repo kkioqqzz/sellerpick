@@ -4,7 +4,7 @@ import { withSeller } from "@/lib/db";
 import { balance } from "@/lib/credits";
 import { listProducts } from "@/lib/products";
 import { PLANS, hasFeature } from "@/lib/plans";
-import { listOrders } from "@/lib/orders";
+import { listOrders, shipUrgency } from "@/lib/orders";
 import { getAutomation } from "@/lib/automation";
 import { unreadHandoffs } from "@/lib/cs";
 import { won } from "@/components/ui";
@@ -23,6 +23,9 @@ export default async function Home() {
   const payHolds = orders.filter((o) => o.pay_hold_reason && !o.payout_id && o.status === "ordered");
   const newOrders = orders.filter((o) => o.status === "new").length;
   const pushFailed = orders.filter((o) => o.po_status === "push_failed").length;
+  const late = orders.filter((o) => shipUrgency(o) === "late").length;
+  const soon = orders.filter((o) => shipUrgency(o) === "soon").length;
+  const planDays = s.plan_until ? Math.ceil((new Date(s.plan_until).getTime() - Date.now()) / 864e5) : null;
   const count = (st: string) => products.filter((p) => p.status === st).length;
   const failed = products.find((p) => p.status === "upload_failed");
   const ready = products.find((p) => p.status === "generated");
@@ -30,6 +33,7 @@ export default async function Home() {
 
   type Todo = { title: string; sub: string; href: string; cta: string };
   const todos: Todo[] = [
+    (late || soon) && { title: late ? "발송 기한 지난 주문" : "오늘 발송 마감", sub: late ? `${late}건이 테무 발송 기한을 넘겼어요${soon ? ` · 오늘 마감 ${soon}건` : ""}` : `${soon}건이 24시간 안에 발송돼야 해요`, href: "/orders", cta: "확인하기" },
     handoffs && { title: "고객 상담 답하기", sub: `${handoffs}건이 셀러님 답을 기다려요`, href: "/cs", cta: "답하기" },
     pushFailed && { title: "송장 다시 등록", sub: `테무에 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인하기" },
     newOrders && { title: "새 주문 발주", sub: `${newOrders}건이 승인을 기다려요`, href: "/orders", cta: "발주하기" },
@@ -38,6 +42,7 @@ export default async function Home() {
     failed && { title: "업로드 실패 확인", sub: failed.title, href: `/products/${failed.id}`, cta: "확인하기" },
     ready && { title: "테무에 올리기", sub: `상세페이지 준비됨 · ${ready.title}`, href: `/products/${ready.id}`, cta: "올리기" },
     draft && { title: "상세페이지 만들기", sub: draft.title, href: `/products/${draft.id}`, cta: "만들기" },
+    s.plan !== "free" && planDays != null && planDays <= 7 && { title: "요금제 연장", sub: `${PLANS[s.plan].name} 요금제가 ${planDays}일 남았어요. 끝나면 주문 수집·자동화가 멈춰요`, href: "/credits", cta: "연장하기" },
   ].filter((x): x is Todo => !!x);
   const [next, ...rest] = todos;
   const syncBad = !!conn?.last_sync_error;

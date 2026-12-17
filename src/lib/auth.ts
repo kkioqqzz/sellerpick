@@ -10,7 +10,7 @@ import { inviterByCode, linkInvite } from "./invites";
 const COOKIE = "sp_session";
 const SESSION_DAYS = 30;
 
-export type Seller = { id: string; email: string; name: string; plan: PlanId };
+export type Seller = { id: string; email: string; name: string; plan: PlanId; plan_until: Date | null };
 
 export async function signUp(email: string, password: string, name: string, inviteCode = ""): Promise<string> {
   const inviter = await inviterByCode(inviteCode);
@@ -19,6 +19,9 @@ export async function signUp(email: string, password: string, name: string, invi
     insert into sellers (email, password_hash, name) values (${email.toLowerCase()}, ${hash}, ${name})
     on conflict (email) do nothing returning id`;
   if (!s) throw new Error("이미 가입한 이메일이에요");
+  // 탈퇴했다 다시 가입한 이메일은 가입 선물·초대 보상을 다시 받지 않는다.
+  const [returning] = await sql`select 1 from deleted_accounts where email_hash = ${sha256(email.toLowerCase())}`;
+  if (returning) return s.id;
   await withSeller(s.id, (tx) => grant(tx, s.id, SIGNUP_BONUS_CREDITS, "가입 축하 크레딧"));
   if (inviter) await sql.begin((tx) => linkInvite(tx, s.id, inviter));
   return s.id;
@@ -70,7 +73,9 @@ export async function currentSeller(): Promise<Seller | null> {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const [s] = await sql<Seller[]>`
-    select s.id, s.email, s.name, s.plan from sessions x join sellers s on s.id = x.seller_id
+    select s.id, s.email, s.name, s.plan_until,
+      case when s.plan_until < now() then 'free' else s.plan end as plan -- 기간이 지나면 정리 작업 전이라도 바로 무료
+    from sessions x join sellers s on s.id = x.seller_id
     where x.token_hash = ${sha256(token)} and x.expires_at > now()`;
   return s ?? null;
 }

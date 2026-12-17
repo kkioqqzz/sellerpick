@@ -13,19 +13,29 @@ export type OrderRow = {
   product_id: string | null; supplier_id: string | null; supplier_name: string | null;
   po_id: string | null; po_status: "sent" | "shipped" | "pushed" | "push_failed" | "canceled" | null;
   carrier: string | null; tracking_number: string | null; push_error: string | null; cost_krw: number | null;
-  pay_hold_reason: string | null; payout_id: string | null; cancel_reason: string | null;
+  pay_hold_reason: string | null; payout_id: string | null; cancel_reason: string | null; ship_by: Date;
 };
+
+/** 테무 발송 기한. 아직 공급사가 안 보낸 주문만: 지났으면 late, 24시간 안이면 soon. */
+export function shipUrgency(o: Pick<OrderRow, "status" | "po_status" | "ship_by">, now = Date.now()): "late" | "soon" | null {
+  const open = o.status === "new" || (o.status === "ordered" && o.po_status === "sent");
+  if (!open) return null;
+  const left = new Date(o.ship_by).getTime() - now;
+  return left < 0 ? "late" : left < 864e5 ? "soon" : null;
+}
 
 export const CARRIERS = ["CJ대한통운", "한진택배", "롯데택배", "우체국택배", "로젠택배", "경동택배", "대신택배", "일양로지스", "합동택배", "CU편의점택배", "GS Postbox"];
 
 export const listOrders = (sellerId: string) =>
   withSeller(sellerId, (tx) => tx<OrderRow[]>`
     select o.*, coalesce(po.supplier_id, p.supplier_id) as supplier_id, s.name as supplier_name,
-      po.id as po_id, po.status as po_status, po.carrier, po.tracking_number, po.push_error, po.cost_krw,
-      po.pay_hold_reason, po.payout_id
+      po.id as po_id, po.status as po_status, po.carrier, po.tracking_number, po.push_error,
+      coalesce(po.cost_krw, p.cost_krw * o.quantity) as cost_krw, po.pay_hold_reason, po.payout_id,
+      o.ordered_at + make_interval(days => coalesce(sc.shipment_limit_day, 2)) as ship_by
     from orders o
     left join purchase_orders po on po.order_id = o.id
     left join products p on p.id = o.product_id
+    left join store_connections sc on sc.platform = 'temu'
     left join suppliers s on s.id = coalesce(po.supplier_id, p.supplier_id)
     order by o.ordered_at desc limit 300`);
 
@@ -307,7 +317,8 @@ export const listPayouts = (sellerId: string, supplierId: string) =>
 export async function syncAllSellers() {
   const sellers = await sql`
     select s.id, s.plan from sellers s join store_connections c on c.seller_id = s.id
-    where c.platform = 'temu' and not c.test_mode and s.plan in ('standard', 'pro')`;
+    where c.platform = 'temu' and not c.test_mode and s.plan in ('standard', 'pro')
+      and (s.plan_until is null or s.plan_until > now())`;
   const result: Record<string, number | string> = {};
   for (const s of sellers) {
     try { result[s.id] = await syncOrders(s.id, s.plan); } catch (e) { result[s.id] = (e as Error).message; }

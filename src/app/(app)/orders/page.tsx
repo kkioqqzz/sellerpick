@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
-import { listOrders, type OrderRow } from "@/lib/orders";
+import { listOrders, shipUrgency, type OrderRow } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import { approveOrdersAction, cancelOrderAction, createTestOrderAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction } from "../../actions";
 import { Flash, Top, won, type Search } from "@/components/ui";
@@ -10,11 +10,20 @@ import { TrackingForm, fmtTracking } from "@/components/tracking-form";
 
 const when = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
+const shipDay = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit" });
+
+/** 테무 발송 기한 표시: 지났으면 빨강, 24시간 안이면 주의. */
+function Due({ o }: { o: OrderRow }) {
+  const u = shipUrgency(o);
+  if (!u) return null;
+  return <b style={{ color: u === "late" ? "var(--red)" : "var(--sky)" }}>{u === "late" ? "발송 기한 지남" : `${shipDay(o.ship_by)}까지 발송`}</b>;
+}
+
 function Line({ o }: { o: OrderRow }) {
   return (
     <span className="t">
       <b>{o.goods_name}{o.is_test && <span className="sub small"> · 테스트</span>}</b>
-      <small title={`${o.recipient_masked} · ${when(o.ordered_at)}`}>{o.spec} × {o.quantity} · {o.recipient_masked.split(" · ")[0]} · {o.supplier_name ?? "공급사 미정"} · {when(o.ordered_at)}</small>
+      <small title={`${o.recipient_masked} · ${when(o.ordered_at)}`}><Due o={o} />{o.spec} × {o.quantity} · {o.recipient_masked.split(" · ")[0]} · {o.supplier_name ?? "공급사 미정"} · {when(o.ordered_at)}</small>
     </span>
   );
 }
@@ -34,8 +43,9 @@ export default async function Orders({ searchParams }: { searchParams: Search })
     withSeller(s.id, (tx) => tx`select test_mode from store_connections where seller_id = ${s.id} and platform = 'temu'`),
   ]);
   const live = conn && !conn.test_mode;
-  const fresh = orders.filter((o) => o.status === "new");
-  const waiting = orders.filter((o) => o.po_status === "sent");
+  const byDue = (a: OrderRow, b: OrderRow) => +new Date(a.ship_by) - +new Date(b.ship_by);
+  const fresh = orders.filter((o) => o.status === "new").sort(byDue);
+  const waiting = orders.filter((o) => o.po_status === "sent").sort(byDue);
   const failed = orders.filter((o) => o.po_status === "push_failed");
   const shipped = orders.filter((o) => o.po_status === "shipped");
   const done = orders.filter((o) => o.po_status === "pushed").slice(0, 20);
