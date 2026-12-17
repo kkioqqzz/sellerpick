@@ -48,12 +48,13 @@ const int = (f: FormData, k: string) => {
 const lines = (f: FormData, k: string) => str(f, k).split("\n").map((s) => s.trim()).filter(Boolean);
 
 export async function signUpAction(f: FormData) {
-  await attempt("/signup", async () => {
+  const code = str(f, "invite");
+  await attempt(code ? `/signup?code=${encodeURIComponent(code)}` : "/signup", async () => {
     const email = str(f, "email"), pw = str(f, "password"), name = str(f, "name");
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("이메일을 확인해 주세요");
     if (pw.length < 8) throw new Error("비밀번호는 8자 이상이에요");
     if (!name) throw new Error("상호나 이름을 적어 주세요");
-    await startSession(await signUp(email, pw, name));
+    await startSession(await signUp(email, pw, name, str(f, "invite")));
     return "/";
   });
 }

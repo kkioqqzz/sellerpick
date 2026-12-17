@@ -1,5 +1,6 @@
 import { sql, withSeller } from "./db";
 import { grant } from "./credits";
+import { rewardInviter } from "./invites";
 import { PLANS, type PlanId } from "./plans";
 
 // 운영자 전용. 셀러 경계를 넘는 조회라 호출 전에 requireAdmin() 으로 막는다.
@@ -18,4 +19,5 @@ export async function adminGrantCredits(sellerId: string, amount: number, reason
 export async function adminSetPlan(sellerId: string, plan: string) {
   if (!(plan in PLANS)) throw new Error("없는 요금제예요");
   await sql`update sellers set plan = ${plan} where id = ${sellerId}`;
+  if (plan !== "free") await rewardInviter(sellerId, "paid");
 }

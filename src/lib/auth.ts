@@ -5,19 +5,22 @@ import { sql, withSeller } from "./db";
 import { hashPassword, sha256, verifyPassword } from "./crypto";
 import { grant } from "./credits";
 import { SIGNUP_BONUS_CREDITS, type PlanId } from "./plans";
+import { inviterByCode, linkInvite } from "./invites";
 
 const COOKIE = "sp_session";
 const SESSION_DAYS = 30;
 
 export type Seller = { id: string; email: string; name: string; plan: PlanId };
 
-export async function signUp(email: string, password: string, name: string): Promise<string> {
+export async function signUp(email: string, password: string, name: string, inviteCode = ""): Promise<string> {
+  const inviter = await inviterByCode(inviteCode);
   const hash = await hashPassword(password);
   const [s] = await sql`
     insert into sellers (email, password_hash, name) values (${email.toLowerCase()}, ${hash}, ${name})
     on conflict (email) do nothing returning id`;
   if (!s) throw new Error("이미 가입한 이메일이에요");
   await withSeller(s.id, (tx) => grant(tx, s.id, SIGNUP_BONUS_CREDITS, "가입 축하 크레딧"));
+  if (inviter) await sql.begin((tx) => linkInvite(tx, s.id, inviter));
   return s.id;
 }
 
