@@ -13,9 +13,12 @@ import { applyConcept, type Detail } from "@/lib/detail-page";
 import { readDocText } from "@/lib/doc-text";
 import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
 import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
+import { FIELDS, FORMATS, type Field, type SheetFormat } from "@/lib/order-sheet";
+import { PasswordNeeded } from "@/lib/office-crypto";
 import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  approveOrders, cancelOrder, createTestOrder, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
+  applyTrackingFile, approveOrders, cancelOrder, createTestOrder, getSheetTemplate, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  setSheetTemplate, submitTracking, syncOrders, templateFromFile,
 } from "@/lib/orders";
 import {
   changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, referenceDetail, reviseDetail, savePitch, updateProduct,
@@ -30,12 +33,13 @@ function userMessage(e: unknown) {
   return "문제가 생겼어요. 잠시 후 다시 해 주세요.";
 }
 
-async function attempt(failTo: string, fn: () => Promise<string>) {
+async function attempt(failTo: string | ((e: unknown) => string), fn: () => Promise<string>) {
   let to: string;
   try {
     to = await fn();
   } catch (e) {
-    redirect(`${failTo}${failTo.includes("?") ? "&" : "?"}error=${encodeURIComponent(userMessage(e))}`);
+    const back = typeof failTo === "string" ? failTo : failTo(e);
+    redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(userMessage(e))}`);
   }
   redirect(to);
 }
@@ -87,6 +91,7 @@ function productFields(f: FormData): ProductFields {
   return {
     title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images,
     sourceText: str(f, "sourceText").slice(0, 5000), pitch: str(f, "pitch").slice(0, 200), supplierId: str(f, "supplierId") || null,
+    supplierCode: f.has("supplierCode") ? str(f, "supplierCode").slice(0, 60) : undefined,
   };
 }
 
@@ -342,6 +347,75 @@ export async function supplierTrackingAction(token: string, poId: string, f: For
     if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
     await submitTracking(sup.seller_id, poId, str(f, "carrier"), str(f, "tracking"), sup.id);
     return `/s/${token}?tracked=1`;
+  });
+}
+
+const MAX_SHEET = 10 * 1024 * 1024;
+
+async function sheetFile(f: FormData) {
+  const file = f.get("file");
+  if (!(file instanceof File) || !file.size) throw new Error("파일을 골라 주세요");
+  if (file.size > MAX_SHEET) throw new Error("10MB보다 작은 파일만 올릴 수 있어요");
+  return { buf: Buffer.from(await file.arrayBuffer()), name: file.name, password: str(f, "password") };
+}
+
+// 비밀번호 걸린 엑셀이면 돌아간 화면에 비밀번호 칸을 띄운다(pw=1).
+const fileBack = (back: string) => (e: unknown) => (e instanceof PasswordNeeded ? `${back.split("#")[0]}${back.includes("?") ? "&" : "?"}pw=1` : back);
+
+/** 송장 파일 결과를 한 줄로. 못 넣은 줄은 앞의 세 줄까지 이유와 함께 알려 준다. */
+function trackingResult(r: Awaited<ReturnType<typeof applyTrackingFile>>, back: string) {
+  if (!r.problems.length) return `${back}?filed=${r.done}`;
+  const head = r.problems.slice(0, 3).map((p) => `${p.line}번째 줄 ${p.orderNo}: ${p.reason}`).join(" / ");
+  const more = r.problems.length > 3 ? ` 외 ${r.problems.length - 3}줄` : "";
+  throw new Error(`송장 ${r.done}건을 넣었어요. ${r.problems.length}줄은 못 넣었어요 → ${head}${more}`);
+}
+
+export async function mailSheetAction(supplierId: string, back: string) {
+  const s = await requireSeller();
+  await attempt(back, async () => `${back}${back.includes("?") ? "&" : "?"}mailed=${await mailSheet(s.id, supplierId)}`);
+}
+
+export async function trackingFileAction(back: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(fileBack(back), async () => {
+    const { buf, name, password } = await sheetFile(f);
+    return trackingResult(await applyTrackingFile(s.id, buf, name, undefined, password), back);
+  });
+}
+
+export async function supplierTrackingFileAction(token: string, f: FormData) {
+  await attempt(fileBack(`/s/${token}`), async () => {
+    const sup = await supplierByToken(token);
+    if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
+    const { buf, name, password } = await sheetFile(f);
+    return trackingResult(await applyTrackingFile(sup.seller_id, buf, name, sup.id, password), `/s/${token}`);
+  });
+}
+
+export async function sheetTemplateAction(supplierId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(fileBack(`/suppliers/${supplierId}`), async () => {
+    const { buf, name, password } = await sheetFile(f);
+    await setSheetTemplate(s.id, supplierId, await templateFromFile(s.id, supplierId, buf, name, password));
+    return `/suppliers/${supplierId}?template=1#sheet`;
+  });
+}
+
+export async function sheetColumnsAction(supplierId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${supplierId}`, async () => {
+    if (f.get("reset")) { await setSheetTemplate(s.id, supplierId, null); return `/suppliers/${supplierId}?template=1#sheet`; }
+    const heads = f.getAll("h").map(String), fields = f.getAll("f").map(String);
+    const valid = new Set(Object.keys(FIELDS));
+    const old = await getSheetTemplate(s.id, supplierId);
+    const format = str(f, "format") as SheetFormat;
+    await setSheetTemplate(s.id, supplierId, {
+      ...old,
+      columns: heads.map((h, i) => ({ h: h.slice(0, 60), f: valid.has(fields[i]) ? (fields[i] as Field) : null })),
+      format: format in FORMATS ? format : "xlsx",
+      sender: str(f, "sender").slice(0, 40) || undefined, senderPhone: str(f, "senderPhone").slice(0, 20) || undefined,
+    });
+    return `/suppliers/${supplierId}?template=1#sheet`;
   });
 }
 

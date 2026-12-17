@@ -11,7 +11,7 @@ import { appCreds, uploadListing } from "./temu";
 import { rewardInviter } from "./invites";
 
 export type Product = {
-  id: string; supplier_id: string | null; title: string; source_url: string | null; price_krw: number | null; cost_krw: number | null;
+  id: string; supplier_id: string | null; supplier_code: string; title: string; source_url: string | null; price_krw: number | null; cost_krw: number | null;
   stock: number; images: string[]; source_text: string; pitch: string; detail: Detail | null; revisions: number;
   status: "draft" | "generated" | "uploading" | "uploaded" | "upload_failed";
   temu_goods_id: string | null; temu_error: string | null; created_at: Date; updated_at: Date;
@@ -36,7 +36,7 @@ export async function createFromUrl(sellerId: string, url: string): Promise<stri
 
 export type ProductFields = {
   title: string; priceKrw: number | null; costKrw: number | null; stock: number; images: string[]; sourceText: string;
-  pitch?: string; supplierId?: string | null;
+  pitch?: string; supplierId?: string | null; supplierCode?: string;
 };
 
 // 공급사 id 는 RLS 안에서 다시 조회해서, 다른 셀러의 공급사를 붙이지 못하게 한다.
@@ -45,9 +45,9 @@ const ownSupplier = (tx: Tx, id: string | null | undefined) => tx`(select id fro
 export async function createManual(sellerId: string, f: ProductFields): Promise<string> {
   return withSeller(sellerId, async (tx) => {
     const [p] = await tx`
-      insert into products (seller_id, title, price_krw, cost_krw, stock, images, source_text, pitch, supplier_id)
+      insert into products (seller_id, title, price_krw, cost_krw, stock, images, source_text, pitch, supplier_id, supplier_code)
       values (${sellerId}, ${f.title}, ${f.priceKrw}, ${f.costKrw}, ${f.stock}, ${tx.json(f.images)}, ${f.sourceText}, ${f.pitch ?? ""},
-        ${ownSupplier(tx, f.supplierId)})
+        ${ownSupplier(tx, f.supplierId)}, ${f.supplierCode ?? ""})
       returning id`;
     return p.id;
   });
@@ -57,7 +57,7 @@ export async function updateProduct(sellerId: string, id: string, f: ProductFiel
   await withSeller(sellerId, (tx) => tx`
     update products set title = ${f.title}, price_krw = ${f.priceKrw}, cost_krw = ${f.costKrw}, stock = ${f.stock},
       images = ${tx.json(f.images)}, source_text = ${f.sourceText}, pitch = ${f.pitch ?? ""}, supplier_id = ${ownSupplier(tx, f.supplierId)},
-      detail = coalesce(${detail ? tx.json(detail) : null}::jsonb, detail), updated_at = now()
+      supplier_code = coalesce(${f.supplierCode ?? null}, supplier_code), detail = coalesce(${detail ? tx.json(detail) : null}::jsonb, detail), updated_at = now()
     where id = ${id} and status <> 'uploading'`);
 }
 
