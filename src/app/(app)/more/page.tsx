@@ -5,7 +5,7 @@ import { withSeller } from "@/lib/db";
 import { balance } from "@/lib/credits";
 import { getAutomation } from "@/lib/automation";
 import { listSuppliers } from "@/lib/suppliers";
-import { PLANS, hasFeature } from "@/lib/plans";
+import { INVITE, PLANS, hasFeature } from "@/lib/plans";
 import { logOutAction } from "../../actions";
 import { Top } from "@/components/ui";
 import { I } from "@/components/icons";
@@ -37,6 +37,7 @@ export default async function More() {
 
       <div className="panel sec">
         <Row href="/credits" title="크레딧" sub={`${credits} 남음`} />
+        <Row href="/invite" title="친구 초대" sub={`친구가 유료로 시작하면 ${INVITE.paid} 크레딧`} />
         <Row href="/suppliers" title="공급사" sub={`${suppliers.length}곳`}
           right={claims > 0 ? <span className="dot red">환급 대기 {claims}곳</span> : undefined} />
         <Row href="/automation" title="자동 발주·자동 지급"

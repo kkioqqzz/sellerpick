@@ -8,6 +8,7 @@ import { requestShot, waitShot } from "./staging";
 import { importFromUrl } from "./import-product";
 import { CREDIT_COST, hasFeature, type PlanId } from "./plans";
 import { appCreds, uploadListing } from "./temu";
+import { rewardInviter } from "./invites";
 
 export type Product = {
   id: string; supplier_id: string | null; title: string; source_url: string | null; price_krw: number | null; cost_krw: number | null;
@@ -131,6 +132,7 @@ export async function generateDetail(sellerId: string, plan: PlanId, id: string)
     await withSeller(sellerId, (tx) => grant(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성 실패 환불", id));
     throw e;
   }
+  await rewardInviter(sellerId, "activated");
 }
 
 const input = (p: Product) => ({ title: p.title, priceKrw: p.price_krw, pitch: p.pitch, text: p.source_text, images: p.images });

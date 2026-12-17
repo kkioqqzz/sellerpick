@@ -154,3 +154,46 @@ describe("사진 몇 장 + 짧은 설명", () => {
     await expect(makeShots(s, "free", pid)).rejects.toThrow("만들 연출 컷이 없어요");
   });
 });
+
+describe("초대 코드", () => {
+  it("코드로 가입하면 친구에게 선물, 첫 상세페이지·유료 시작 때 초대한 사람에게 한 번씩 보상", async () => {
+    const { myInviteCode, rewardInviter } = await import("@/lib/invites");
+    const { adminSetPlan } = await import("@/lib/admin");
+    const { INVITE, SIGNUP_BONUS_CREDITS } = await import("@/lib/plans");
+    const bal = (id: string) => withSeller(id, (tx) => balance(tx, id));
+
+    const a = await signUp("inv-a@test.kr", "pw-aaaa", "A");
+    const code = await myInviteCode(a);
+    expect(code).toMatch(/^[2-9A-HJKMNP-Z]{6}$/);
+    expect(await myInviteCode(a)).toBe(code); // 다시 열어도 같은 코드
+
+    await expect(signUp("inv-x@test.kr", "pw-xxxx", "X", "NOPE99")).rejects.toThrow(/초대 코드를 찾을 수 없어요/);
+    const b = await signUp("inv-b@test.kr", "pw-bbbb", "B", ` ${code.toLowerCase()} `);
+    expect(await bal(b)).toBe(SIGNUP_BONUS_CREDITS + INVITE.invitee);
+    expect(await bal(a)).toBe(SIGNUP_BONUS_CREDITS);
+
+    const pid = await createManual(b, fields);
+    await generateDetail(b, "free", pid);
+    await generateDetail(b, "free", pid); // 두 번째는 보상 없음
+    expect(await bal(a)).toBe(SIGNUP_BONUS_CREDITS + INVITE.activated);
+
+    await adminSetPlan(b, "standard");
+    await adminSetPlan(b, "pro");
+    expect(await bal(a)).toBe(SIGNUP_BONUS_CREDITS + INVITE.activated + INVITE.paid);
+
+    // 코드 없이 가입한 사람은 보상 대상이 아니다
+    await rewardInviter(a, "paid");
+    expect(await bal(a)).toBe(SIGNUP_BONUS_CREDITS + INVITE.activated + INVITE.paid);
+  });
+
+  it("첫 상세페이지 보상은 한 달에 정해진 명수까지", async () => {
+    const { myInviteCode, rewardInviter } = await import("@/lib/invites");
+    const { INVITE, SIGNUP_BONUS_CREDITS } = await import("@/lib/plans");
+    const a = await signUp("cap-a@test.kr", "pw-aaaa", "A");
+    const code = await myInviteCode(a);
+    for (let i = 0; i <= INVITE.monthlyCap; i++) {
+      await rewardInviter(await signUp(`cap-${i}@test.kr`, "pw-xxxx", "F", code), "activated");
+    }
+    expect(await withSeller(a, (tx) => balance(tx, a))).toBe(SIGNUP_BONUS_CREDITS + INVITE.activated * INVITE.monthlyCap);
+  });
+});

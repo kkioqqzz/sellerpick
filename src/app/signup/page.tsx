@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { signUpAction } from "../actions";
 import { Flash, type Search } from "@/components/ui";
-import { SIGNUP_BONUS_CREDITS } from "@/lib/plans";
+import { INVITE, SIGNUP_BONUS_CREDITS } from "@/lib/plans";
 
-export default function SignUp({ searchParams }: { searchParams: Search }) {
+export default async function SignUp({ searchParams }: { searchParams: Search }) {
+  const code = String((await searchParams).code ?? "").slice(0, 20);
   return (
     <main className="auth">
       <form className="card" action={signUpAction}>
@@ -17,6 +18,9 @@ export default function SignUp({ searchParams }: { searchParams: Search }) {
         <input id="email" name="email" type="email" autoComplete="email" required />
         <label htmlFor="password">비밀번호 (8자 이상)</label>
         <input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+        <label htmlFor="invite">초대 코드 (있으면)</label>
+        <input id="invite" name="invite" defaultValue={code} autoCapitalize="characters" autoComplete="off" maxLength={20} />
+        <p className="hint">초대 코드로 가입하면 {INVITE.invitee} 크레딧을 더 드려요</p>
         <button className="btn primary">가입하고 시작하기</button>
         <p className="sub small" style={{ marginTop: 16 }}>이미 가입했어요 · <Link href="/login">로그인</Link></p>
       </form>
