@@ -48,7 +48,7 @@ export default async function More() {
         <Row href="/settings" title="테무 연결"
           right={!conn?.access_token_enc || conn.test_mode ? <span className="dot red">테스트 모드</span> : <span className="dot green">연결됨</span>} />
         <Row href="/cs/setup" title="AI 상담 정보" />
-        {isAdmin(s.email) && <Row href="/admin" title="운영" sub="크레딧 충전·요금제 변경" />}
+        {isAdmin(s.email) && <Row href="/admin" title="운영" sub="크레딧·요금제·마케터 정산" />}
       </div>
 
       <form action={logOutAction} className="sec">

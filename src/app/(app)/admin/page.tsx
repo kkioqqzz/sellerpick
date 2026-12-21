@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { listSellersForAdmin } from "@/lib/admin";
 import { PLANS, type PlanId } from "@/lib/plans";
@@ -11,7 +12,11 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
   return (
     <>
       <Top title={`운영 · 셀러 ${sellers.length}명`} back="/more" />
-      <p className="hint" style={{ margin: "-12px 0 12px" }}>입금을 확인한 뒤 크레딧을 넣거나 요금제를 바꿔요.</p>
+      <p className="hint" style={{ margin: "-12px 0 12px" }}>입금을 확인한 뒤 크레딧을 넣거나 요금제를 바꿔요. 입금액을 적으면 입금 내역에 남고 마케터 수익금에 잡혀요. 선물로 줄 때는 비워 두세요.</p>
+      <div className="panel">
+        <Link className="row" href="/admin/marketers"><span className="t"><b>마케터</b><small>링크 발급, 성과, 달마다 정산</small></span></Link>
+        <Link className="row" href="/admin/payments"><span className="t"><b>입금 내역</b><small>받은 돈과 환불 기록</small></span></Link>
+      </div>
       <Flash searchParams={searchParams} ok={{ granted: "크레딧을 반영했어요.", planned: "요금제를 바꿨어요." }} />
       <div className="panel">
         {sellers.map((x) => (
@@ -22,16 +27,18 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
                 <small>크레딧 {x.credits} · 상품 {x.products} · 실제 주문 {x.orders} · 가입 {new Date(x.created_at).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small>
               </span>
             </div>
-            <div className="grid2" style={{ marginTop: 12 }}>
+            <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
               <form action={adminCreditsAction.bind(null, x.id)} className="inline">
                 <input name="amount" inputMode="numeric" placeholder="크레딧 (빼려면 -)" aria-label={`${x.name} 크레딧`} style={{ maxWidth: 140 }} />
+                <input name="won" inputMode="numeric" placeholder="입금액(원)" aria-label={`${x.name} 크레딧 입금액`} />
                 <input name="reason" placeholder="사유 (예: 12/9 입금 1만원)" aria-label={`${x.name} 크레딧 사유`} />
                 <button className="btn sm">반영</button>
               </form>
               <form action={adminPlanAction.bind(null, x.id)} className="inline">
-                <select name="plan" defaultValue={x.plan} aria-label={`${x.name} 요금제`}>
+                <select name="plan" style={{ width: "auto" }} defaultValue={x.plan} aria-label={`${x.name} 요금제`}>
                   {(Object.keys(PLANS) as PlanId[]).map((id) => <option key={id} value={id}>{PLANS[id].name}</option>)}
                 </select>
+                <input name="won" inputMode="numeric" placeholder="입금액(원)" aria-label={`${x.name} 요금제 입금액`} />
                 <button className="btn sm">바꾸기</button>
               </form>
             </div>
