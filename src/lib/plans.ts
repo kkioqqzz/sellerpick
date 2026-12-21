@@ -1,11 +1,11 @@
 // 요금제 = 기능 스위치. 단계(1 상세페이지 → 2 발주 → 3 완전 자동화)를 요금제가 켜고 끈다.
 // 크레딧 설계(2026-12-17): 1크레딧 = 100원(부가세 포함). 크레딧은 돈이 드는 AI 작업 두 가지에만 쓴다.
 // 말로 고치기·AI 상담 답·주문 처리는 요금제 안에서 무료(고치기는 상품당 MAX_REVISIONS번, 상담은 달마다 CS_MONTHLY_ANSWERS번).
-// 가격은 "요금제 크레딧을 다 써도 원가율 25% 이하"로 계산한 제안값(확정 전). 계산은 tests/credit-plan.test.ts.
+// 가격은 "요금제 크레딧을 다 써도 원가율 25% 이하"로 정했다(2026-12-22 확정: 39,000·79,000). 계산은 tests/credit-plan.test.ts.
 export const PLANS = {
   free: { name: "무료", priceKrw: 0, monthlyCredits: 20, features: { detailPage: true, orderSync: false, approvalOrder: false, autoOrder: false, autoPay: false } },
-  standard: { name: "스탠다드", priceKrw: 29000, monthlyCredits: 200, features: { detailPage: true, orderSync: true, approvalOrder: true, autoOrder: false, autoPay: false } },
-  pro: { name: "프로", priceKrw: 69000, monthlyCredits: 400, features: { detailPage: true, orderSync: true, approvalOrder: true, autoOrder: true, autoPay: true } },
+  standard: { name: "스탠다드", priceKrw: 39000, monthlyCredits: 200, features: { detailPage: true, orderSync: true, approvalOrder: true, autoOrder: false, autoPay: false } },
+  pro: { name: "프로", priceKrw: 79000, monthlyCredits: 400, features: { detailPage: true, orderSync: true, approvalOrder: true, autoOrder: true, autoPay: true } },
 } as const;
 
 export type PlanId = keyof typeof PLANS;
