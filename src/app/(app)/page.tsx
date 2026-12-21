@@ -4,7 +4,7 @@ import { withSeller } from "@/lib/db";
 import { balance } from "@/lib/credits";
 import { listProducts } from "@/lib/products";
 import { PLANS, hasFeature } from "@/lib/plans";
-import { listOrders } from "@/lib/orders";
+import { listOrders, sheetGroups } from "@/lib/orders";
 import { getAutomation } from "@/lib/automation";
 import { unreadHandoffs } from "@/lib/cs";
 import { won } from "@/components/ui";
@@ -15,13 +15,15 @@ const time = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/
 // 첫 화면은 판 하나에 세 가지만: 지금 할 일 하나(나머지는 접어 둠), 테무 상품 현황, 자동화 상태 한 줄.
 export default async function Home() {
   const s = await requireSeller();
-  const [products, credits, orders, handoffs, auto, [conn]] = await Promise.all([
-    listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), hasFeature(s.plan, "orderSync") ? listOrders(s.id) : [],
+  const orderOn = hasFeature(s.plan, "orderSync");
+  const [products, credits, orders, sheets, handoffs, auto, [conn]] = await Promise.all([
+    listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), orderOn ? listOrders(s.id) : [], orderOn ? sheetGroups(s.id) : [],
     unreadHandoffs(s.id), getAutomation(s.id),
     withSeller(s.id, (tx) => tx`select test_mode, last_sync_at, last_sync_error from store_connections where seller_id = ${s.id} and platform = 'temu'`),
   ]);
   const payHolds = orders.filter((o) => o.pay_hold_reason && !o.payout_id && o.status === "ordered");
   const newOrders = orders.filter((o) => o.status === "new").length;
+  const unsent = sheets.reduce((n, g) => n + g.fresh, 0);
   const pushFailed = orders.filter((o) => o.po_status === "push_failed").length;
   const count = (st: string) => products.filter((p) => p.status === st).length;
   const failed = products.find((p) => p.status === "upload_failed");
@@ -32,7 +34,8 @@ export default async function Home() {
   const todos: Todo[] = [
     handoffs && { title: "고객 상담 답하기", sub: `${handoffs}건이 셀러님 답을 기다려요`, href: "/cs", cta: "답하기" },
     pushFailed && { title: "송장 다시 등록", sub: `테무에 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인하기" },
-    newOrders && { title: "새 주문 발주", sub: `${newOrders}건이 승인을 기다려요`, href: "/orders", cta: "발주하기" },
+    newOrders && { title: "공급처 정하기", sub: `공급처가 안 정해진 주문 ${newOrders}건`, href: "/orders", cta: "정하기" },
+    unsent && { title: "발주서 보내기", sub: `${sheets.filter((g) => g.fresh).map((g) => g.name).join(", ")} · ${unsent}건`, href: "/orders", cta: "보내기" },
     payHolds.length && { title: "보류된 지급 확인", sub: `${payHolds.length}건 · ${payHolds[0].pay_hold_reason}`,
       href: payHolds[0].supplier_id ? `/suppliers/${payHolds[0].supplier_id}` : "/orders", cta: "확인하기" },
     failed && { title: "업로드 실패 확인", sub: failed.title, href: `/products/${failed.id}`, cta: "확인하기" },
