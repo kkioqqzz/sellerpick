@@ -1,4 +1,5 @@
 import { MallError, assertPrice, mallFetch, type MallAdapter, type MallItem } from "./mall-base";
+import { parseProductHtml } from "./import-product";
 import { normPhone } from "./order-sheet";
 
 // 도매꾹·도매매 공식 Private API(openapi.domeggook.com, 주문서 생성 연동 가이드 4.3).
@@ -54,6 +55,7 @@ export function readItem(d: any, market: Creds["market"]): MallItem {
   return {
     selling: d.basis?.status === "판매중" && d.price?.[market] != null, stock,
     min: market === "dome" ? Number(d.qty?.domeMoq) || 1 : 1,
+    codes: Object.keys(opts),
     unit: Number(d.qty?.[market === "supply" ? "supplyUnit" : "domeUnit"]) || 1,
     option: (code) => {
       if (!hasOpts) return { add: 0, stock: null };
@@ -88,6 +90,17 @@ export const domeggook: MallAdapter<Creds> = {
 
   item: async (c, code) => readItem(await call("GET", { ver: "4.6", mode: "getItemView", aid: c.apiKey, no: code }), c.market),
 
+  /** 상세설명 사진은 공급사가 사용을 허락한 상품(license.usable)만 가져온다. */
+  async draft(c, code) {
+    const d = await call("GET", { ver: "4.6", mode: "getItemView", aid: c.apiKey, no: code }), html = String(d.desc?.contents?.item ?? "");
+    const free = String(d.desc?.license?.usable) === "true", thumb = d.thumb?.original ?? d.thumb?.large;
+    return {
+      title: String(d.basis?.title ?? "").slice(0, 300), costKrw: readItem(d, c.market).price(Number(d.qty?.domeMoq) || 1),
+      images: free ? [...new Set([thumb, ...parseProductHtml(html, "https://www.domeggook.com/").images].filter(Boolean))].slice(0, 20) : [],
+      text: html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 5000),
+    };
+  },
+
   async order(c, l, max) {
     if (!/^\d+$/.test(l.code)) throw new MallError("상품에 도매꾹 상품번호(숫자)를 넣어 주세요");
     if (l.option && !/^\d{2}(_\d{2})*$/.test(l.option)) throw new MallError("도매꾹 옵션코드는 01 이나 01_03 처럼 넣어 주세요");
@@ -102,7 +115,8 @@ export const domeggook: MallAdapter<Creds> = {
     if (it.stock != null && it.stock < l.qty) throw new MallError(`도매꾹 재고가 ${it.stock}개뿐이에요`);
     if (l.qty < it.min) throw new MallError(`도매꾹에서 ${it.min}개부터 살 수 있는 상품이에요`);
     if (l.qty % it.unit) throw new MallError(`도매꾹에서 ${it.unit}개 단위로만 살 수 있는 상품이에요`);
-    const opt = it.option(l.option);
+    // 옵션이 하나뿐이면 고를 것이 없다. 여럿인데 안 고르고 넣으면 첫 옵션(00)이 배송돼 버린다.
+    const code = l.option || (it.codes.length === 1 ? it.codes[0] : ""), opt = it.option(code);
     if (!opt) throw new MallError(l.option ? `도매꾹에서 옵션 ${l.option}을 팔지 않아요. 옵션을 다시 이어 주세요` : "도매꾹 옵션이 있는 상품이에요. 옵션코드를 이어 주세요");
     if (opt.stock != null && opt.stock < l.qty) throw new MallError(`도매꾹 옵션 재고가 ${opt.stock}개뿐이에요`);
     const each = it.price(l.qty);
@@ -110,7 +124,7 @@ export const domeggook: MallAdapter<Creds> = {
     assertPrice("도매꾹", (each + opt.add) * l.qty, it.ship(l.qty) + it.extra(r.postCode), max);
     const send = (who: "P" | "S") => call("POST", {
       ver: "4.3", mode: "setOrder", aid: c.apiKey, id: c.id, sId: c.sId, receipt: "0", notify: "false", market: c.market,
-      [`item[${l.code}]`]: `${c.market}||${who}||${l.option || "00"}|${l.qty}||${cut(l.orderNo, 256)}||${cut(r.memo ?? "", 256)}`,
+      [`item[${l.code}]`]: `${c.market}||${who}||${code || "00"}|${l.qty}||${cut(l.orderNo, 256)}||${cut(r.memo ?? "", 256)}`,
       deliinfo: [cut(r.name, 20), "", r.postCode, cut(a1, 200), cut(a2, 200), phone, "", cut(l.shop, 16)].join("|"),
     });
     // 배송비 방식은 상품마다 정해져 있고 틀리면 주문 없이 오류만 온다. 선결제가 아니면 무료배송으로. 착불은 고객이 돈을 내게 되어 넣지 않는다.

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { MarketError, carrierCode, kstDate, kstDay, kstDigits, kstIso, kstTime, marketFetch, type MarketClaim, type MarketOrderLine, type OpenOrder, type Platform, type Shipment } from "./market-base";
+import { MarketError, carrierCode, kstDate, kstDay, kstDigits, kstIso, kstTime, marketFetch, why, type MarketClaim, type MarketOrderLine, type OpenOrder, type Platform, type Shipment } from "./market-base";
 import { normalizeCarrier } from "./order-sheet";
 
 // 토스쇼핑·G마켓·옥션·11번가·카카오톡 스토어·카페24·플레이오토. 모양은 markets.ts 와 같다.
@@ -26,7 +26,7 @@ async function tossToken(c: TossCreds) {
     method: "POST",
     body: new URLSearchParams({ grant_type: "client_credentials", client_id: c.clientId, client_secret: c.clientSecret, scope: "toss-shopping-fep:write" }),
   });
-  if (!r.ok || !j.access_token) throw new MarketError(`토스쇼핑 인증 실패: ${j.error_description ?? j.error ?? r.status}`);
+  if (!r.ok || !j.access_token) throw new MarketError(`토스쇼핑 인증 실패: ${why(r.status, j.error_description ?? j.error)}`);
   tossTokens.set(c.clientId, { token: j.access_token, until: Date.now() + (j.expires_in ?? 3600) * 900 });
   return j.access_token as string;
 }
@@ -147,7 +147,7 @@ function esm(name: string, site: "A" | "G") {
       method: "POST", headers: { Authorization: `Bearer ${esmJwt(c, site)}`, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (!r.ok || (j.ResultCode ?? 0) !== 0) throw new MarketError(`${name} 오류: ${j.Message ?? r.status}`);
+    if (!r.ok || (j.ResultCode ?? 0) !== 0) throw new MarketError(`${name} 오류: ${why(r.status, j.Message ?? j.status?.message)}`);
     return j.Data;
   };
   const orders = async (c: EsmCreds, orderStatus: number, since: Date) => {
@@ -235,7 +235,7 @@ async function eleven(c: ElevenCreds, path: string) {
   const xml = new TextDecoder(/encoding=["']utf-8/i.test(buf.subarray(0, 100).toString("latin1")) ? "utf-8" : "euc-kr").decode(buf);
   const code = Number(xml.match(/<(?:\w+:)?result_code>\s*(-?\d+)/)?.[1] ?? 0);
   const text = xmlText(xml.match(/<(?:\w+:)?result_text>([\s\S]*?)<\//)?.[1] ?? "");
-  if (!r.ok || (code < 0 && !/(조회|결과|주문|데이터).*없/.test(text))) throw new MarketError(`11번가 오류: ${text || r.status}`);
+  if (!r.ok || (code < 0 && !/(조회|결과|주문|데이터).*없/.test(text))) throw new MarketError(`11번가 오류: ${why(r.status, text || undefined)}`);
   return xmlOrders(xml);
 }
 const ELEVEN_CARRIERS: Record<string, string> = { CJ대한통운: "00034", 한진택배: "00011", 롯데택배: "00012", 우체국택배: "00007", 로젠택배: "00002" };
@@ -286,7 +286,7 @@ async function kakaoCall(c: KakaoCreds, method: string, path: string, body?: unk
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!r.ok) throw new MarketError(`카카오톡 스토어 오류: ${j.extras?.error_message ?? j.msg ?? j.message ?? r.status}`);
+  if (!r.ok) throw new MarketError(`카카오톡 스토어 오류: ${why(r.status, j.extras?.error_message ?? j.msg ?? j.message)}`);
   return j;
 }
 const kakaoDetails = async (c: KakaoCreds, ids: (string | number)[]) =>
@@ -465,7 +465,7 @@ async function playautoFetch(c: PlayautoCreds, method: string, path: string, bod
   });
   if (!r.ok || j.error_code) {
     if (token) playautoTokens.delete(c.authKey + c.apiKey);
-    throw new MarketError(`플레이오토 오류: ${[j.messages ?? j.message ?? r.status].flat().join(", ")}`);
+    throw new MarketError(`플레이오토 오류: ${why(r.status, [j.messages ?? j.message ?? r.status].flat().join(", "))}`);
   }
   return j;
 }

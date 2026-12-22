@@ -19,7 +19,8 @@ export default async function Products({ searchParams }: { searchParams: Search 
           <button className="btn primary">가져오기</button>
         </div>
         <p className="sub small" style={{ marginTop: 8 }}>
-          로그인해야 보이는 페이지는 못 가져와요. 그럴 땐 <Link href="/products/new">직접 입력</Link>해 주세요.
+          로그인해야 보이는 페이지는 못 가져와요. 그럴 땐 <Link href="/products/new">직접 입력</Link>해 주세요. 도매꾹 상품은 공급처에 도매꾹을 연결하면 링크로 가져와요.
+          공급사가 사용을 허락한 사진과 설명만 써 주세요.
         </p>
       </form>
       {products.length > 0 && (

@@ -4,7 +4,7 @@ import { withSeller } from "./db";
 import bcrypt from "bcryptjs";
 import { appCreds, confirmShipment, fetchCancelRequests, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds } from "./temu";
 import {
-  DELAY_REASONS, FORMS, MarketError, carrierCode, kstDate, kstDay, kstIso, marketFetch, ready, type KeyPlatform, type MarketOrderLine, type MarketClaim, type OpenOrder, type Platform, type Shipment,
+  DELAY_REASONS, FORMS, MarketError, carrierCode, kstDate, kstDay, kstIso, marketFetch, ready, why, type KeyPlatform, type MarketOrderLine, type MarketClaim, type OpenOrder, type Platform, type Shipment,
 } from "./market-base";
 import { auction, cafe24, cafe24Exchange, elevenst, gmarket, kakao, playauto, toss } from "./markets-more";
 
@@ -40,7 +40,7 @@ async function coupangCall<T = any>(c: CoupangCreds, method: string, path: strin
   });
   const j = await r.json().catch(() => ({}));
   // 쿠팡은 업무 오류도 HTTP 200 + code "ERROR" 로 줄 때가 있다.
-  if (!r.ok || String(j.code).toUpperCase() === "ERROR") throw new MarketError(`쿠팡 오류: ${j.message ?? r.status}`);
+  if (!r.ok || String(j.code).toUpperCase() === "ERROR") throw new MarketError(`쿠팡 오류: ${why(r.status, j.message)}`);
   return j as T;
 }
 
@@ -190,7 +190,7 @@ async function naverToken(c: NaverCreds) {
     body: new URLSearchParams({ client_id: c.clientId, timestamp: String(ts), grant_type: "client_credentials", client_secret_sign: naverSign(c, ts), type: "SELF" }),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw new MarketError(`스마트스토어 인증 실패: ${j.message ?? r.status}`);
+  if (!r.ok || !j.access_token) throw new MarketError(`스마트스토어 인증 실패: ${why(r.status, j.message)}`);
   naverTokens.set(c.clientId, { token: j.access_token, until: Date.now() + (j.expires_in - 1800) * 1000 }); // 30분 남으면 새로
   return j.access_token as string;
 }
@@ -203,7 +203,7 @@ async function naverCall<T = any>(c: NaverCreds, method: string, path: string, o
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new MarketError(`스마트스토어 오류: ${j.message ?? r.status}`);
+  if (!r.ok) throw new MarketError(`스마트스토어 오류: ${why(r.status, j.message)}`);
   return j as T;
 }
 

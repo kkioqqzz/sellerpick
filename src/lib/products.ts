@@ -5,7 +5,8 @@ import { SHOT_PLACES, addConcept, cleanPhotoIndexes, generateDetailPage, placeSh
 import { publicUrl, savePhotos, toJpeg } from "./photos";
 import { safeFetch } from "./safe-fetch";
 import { requestShot, waitShot } from "./staging";
-import { importFromUrl } from "./import-product";
+import { importFromUrl, isDomeggook } from "./import-product";
+import { draftFromMall } from "./wholesale";
 import { CREDIT_COST, hasFeature, type PlanId } from "./plans";
 import { appCreds, uploadListing } from "./temu";
 import { rewardInviter } from "./invites";
@@ -24,6 +25,10 @@ export const getProduct = (sellerId: string, id: string) =>
   withSeller(sellerId, async (tx) => (await tx<Product[]>`select * from products where id = ${id}`)[0] ?? null);
 
 export async function createFromUrl(sellerId: string, url: string): Promise<string> {
+  const m = isDomeggook(url) ? await draftFromMall(sellerId, url) : null;
+  if (m) return withSeller(sellerId, async (tx) => (await tx`
+    insert into products (seller_id, source_url, title, cost_krw, images, source_text, supplier_id, supplier_code)
+    values (${sellerId}, ${url}, ${m.title || "이름 없는 상품"}, ${m.costKrw}, ${tx.json(m.images)}, ${m.text}, ${m.supplierId}, ${m.code}) returning id`)[0].id);
   const d = await importFromUrl(url);
   return withSeller(sellerId, async (tx) => {
     const [p] = await tx`

@@ -38,14 +38,18 @@ export function parseProductHtml(html: string, pageUrl: string): ProductDraft {
   priceKrw ??= toPrice(meta(html, "product:price:amount") || meta(html, "og:price:amount"));
   const og = meta(html, "og:image");
   if (og) images.unshift(og);
-  for (const m of html.matchAll(/<img[^>]+(?:data-src|src)=["']([^"']+)["']/gi)) images.push(decode(m[1]));
+  for (const m of html.matchAll(/<img[^>]+(?:ec-data-src|data-src|src)=["']([^"']+)["']/gi)) images.push(decode(m[1]));
 
   const abs = images.flatMap((i) => { try { return [new URL(i, pageUrl).href]; } catch { return []; } })
-    .filter((u) => /^https?:/.test(u) && !/\.(svg|gif)(\?|$)|sprite|icon|logo|blank/i.test(u));
+    .filter((u) => /^https?:/.test(u) && !/\.(svg|gif)(\?|$)|sprite|icon|logo|blank|\/(ico|btn)_|banner|facebook\.com\/tr/i.test(u));
   return { title: title.slice(0, 300), priceKrw, images: [...new Set(abs)].slice(0, 20), text: text.slice(0, 5000) };
 }
 
+/** 도매꾹·도매매 상품 페이지. 약관이 사이트 스크래핑을 금지해서 공식 API(domeggook.ts draft)로만 읽는다. */
+export const isDomeggook = (url: string) => { try { return /(^|\.)domeggook\.com$/i.test(new URL(url).hostname); } catch { return false; } };
+
 export async function importFromUrl(url: string): Promise<ProductDraft & { url: string }> {
+  if (isDomeggook(url)) throw new Error("도매꾹은 상품 페이지를 자동으로 읽는 것을 막고 있어요. 공급처 화면에서 도매꾹을 연결하면 링크로 가져올 수 있어요. 지금은 직접 입력해 주세요");
   const page = await safeFetch(url);
   if (!/html/i.test(page.type)) throw new Error("상품 페이지 주소가 아니에요");
   const charset = page.type.match(/charset=([\w-]+)/i)?.[1] ?? page.body.toString("latin1").match(/<meta[^>]+charset=["']?([\w-]+)/i)?.[1] ?? "utf-8";

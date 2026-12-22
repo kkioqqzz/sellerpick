@@ -32,6 +32,16 @@ async function open(sellerId: string, supplierId: string) {
   return { api, c };
 }
 
+/** 도매꾹 상품 링크를 연결된 계정의 공식 API 로 읽는다. 도매꾹을 연결한 공급처가 없으면 null. */
+export async function draftFromMall(sellerId: string, url: string) {
+  const code = /(?:\/|no=)(\d{5,10})(?=$|[/?&#])/.exec(url)?.[1];
+  if (!code) throw new Error("도매꾹 상품 주소가 아니에요. 상품번호가 들어 있는 주소를 넣어 주세요");
+  const [s] = await withSeller(sellerId, (tx) => tx`select id from suppliers where connect_type = 'api' and mall = 'domeggook' and mall_session_enc is not null order by created_at limit 1`);
+  if (!s) return null;
+  const { api, c } = await open(sellerId, s.id);
+  return { ...(await api.draft!(c, code)), supplierId: s.id as string, code };
+}
+
 const BATCH = 20; // 한 번에 넣는 주문 수. 도매몰에 몰아서 보내지 않는다
 
 /**

@@ -8,6 +8,7 @@ export type Mall = keyof typeof MALLS;
 export type MallLine = { code: string; option: string; qty: number; recipient: Recipient; shop: string; orderNo: string };
 /** 도매몰 상품의 지금 상태. price 는 수량에 따른 개당 값, ship 은 배송비. */
 export type MallItem = { selling: boolean; stock: number | null; price: (qty: number) => number | null; ship: (qty: number) => number;
+  codes: string[]; // 옵션코드 전부
   min: number; // 이보다 적게는 못 산다
   unit: number; // 이 수의 배수로만 살 수 있다
   /** 옵션코드의 추가금과 재고. 상품에 옵션이 없으면 빈 코드만 되고, 못 사는 옵션은 null. */
@@ -20,6 +21,7 @@ export type MallAdapter<C> = {
   open: (c: C) => Promise<C>; // 쓰기 전에 로그인을 확인하거나 새로 받는다
   order: (c: C, l: MallLine, max: { goods: number; total: number }) => Promise<string>; // 도매몰 주문번호
   item?: (c: C, code: string) => Promise<MallItem>; // 품절·값 오름 확인
+  draft?: (c: C, code: string) => Promise<{ title: string; costKrw: number | null; images: string[]; text: string }>; // 상품 가져오기
   track: (c: C, no: string) => Promise<{ canceled: boolean; carrier: string; num: string }>;
 };
 

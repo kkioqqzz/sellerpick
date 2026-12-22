@@ -100,12 +100,16 @@ export class MarketError extends Error {}
  */
 export async function marketFetch(url: string, init: RequestInit, ms = 20_000): Promise<Response> {
   for (let i = 0; ; i++) {
-    const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+    const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+      .catch((e) => { console.error("판매처 연결 실패", new URL(url).host, e); throw new MarketError(`${new URL(url).host}에 연결하지 못했어요. 다음 실행 때 다시 해요`); });
     if (r.status !== 429 || i === 3 || /QUOTA/.test(await r.clone().text())) return r;
     const wait = Number(r.headers.get("retry-after")) * 1000 || 1100 * (i + 1);
     await new Promise((ok) => setTimeout(ok, Math.min(wait, 10_000)));
   }
 }
+
+/** 판매처가 준 이유. 키가 틀렸다는 답(401·403)은 영어로 짧게 올 때가 많아 할 일을 붙인다. */
+export const why = (status: number, msg?: unknown) => `${msg ?? status}${status === 401 || status === 403 ? " (판매처에서 연결 키와 허용 IP를 확인해 주세요)" : ""}`;
 
 /** 국제 표기(+82 50-…)로 오는 전화번호를 국내 표기로. 공급처와 도매몰은 국내 번호만 받는다. */
 export const krPhone = (p: string) => (/^\+?82[\s-]?0?[1-9]/.test(p.trim()) ? p.trim().replace(/^\+?82[\s-]?0?/, "0") : p);

@@ -11,7 +11,8 @@ vi.mock("@/lib/mailer", () => ({ sendMail: async (m: any) => { if (mailFails) th
 const { sql, withSeller } = await import("@/lib/db");
 const { signUp } = await import("@/lib/auth");
 const { encrypt } = await import("@/lib/crypto");
-const { createManual } = await import("@/lib/products");
+const { createFromUrl, createManual, getProduct } = await import("@/lib/products");
+const { connectMall } = await import("@/lib/wholesale");
 const { createSupplier } = await import("@/lib/suppliers");
 const O = await import("@/lib/orders");
 const { saveAutomation } = await import("@/lib/automation");
@@ -292,6 +293,22 @@ describe("판매처 응답", () => {
     expect(c.map((x) => [x.orderSn, x.kind, x.state])).toEqual([["2", "return", "open"], ["3", "return", "done"], ["4", "exchange", "open"]]);
   });
 
+  it("진짜 서버가 틀린 키에 준 답(12/22 받음)을 읽을 수 있는 말로 바꾼다", async () => {
+    const real: [string, number, unknown, string][] = [
+      ["coupang", 401, { code: "ERROR", message: "Specified key is not registered." }, "쿠팡 오류: Specified key is not registered. (판매처에서 연결 키와"],
+      ["naver", 400, { code: "BadRequest", message: "client_id 항목이 유효하지 않습니다.", invalidInputs: [] }, "스마트스토어 인증 실패: client_id 항목이"],
+      ["toss", 401, { error: "invalid_client" }, "토스쇼핑 인증 실패: invalid_client (판매처에서"],
+      ["temu", 200, { success: false, errorCode: 4000000, errorMsg: "The application information query is abnormal" }, "테무 오류 4000000"],
+      ["gmarket", 401, { status: { message: "Given access key is not found", status_code: 401 } }, "G마켓 오류: Given access key is not found (판매처에서"],
+    ];
+    for (const [platform, status, body, msg] of real) {
+      vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+      await expect(market.fetchNew({ platform: platform as any, creds: { clientId: `bad-${platform}`, clientSecret: "$2a$04$abcdefghijklmnopqrstuu", vendorId: "A", accessKey: "x", secretKey: "x", masterId: "bad", sellerId: "x", appKey: "x", appSecret: "x", accessToken: "x" } }, new Date(Date.now() - H))).rejects.toThrow(msg);
+    }
+    vi.stubGlobal("fetch", async () => { throw new TypeError("fetch failed"); });
+    await expect(market.fetchNew({ platform: "elevenst", creds: { apiKey: "x" } }, new Date(Date.now() - H))).rejects.toThrow("api.11st.co.kr에 연결하지 못했어요");
+  });
+
   it("국제 표기 전화번호를 국내 번호로", () => {
     expect(["+82 10-1234-5678", "+82502-1234-5678", "82-050-1234-5678", "010-1234-5678", ""].map(krPhone)).toEqual(["010-1234-5678", "0502-1234-5678", "050-1234-5678", "010-1234-5678", ""]);
   });
@@ -329,6 +346,27 @@ describe("도매꾹: 공식 문서의 응답 그대로", () => {
     await expect(domeggook.order(c, { ...line, option: "01_01", qty: 60 }, many)).rejects.toThrow("옵션 재고가 50개");
     expect(orders).toHaveLength(0);
     expect(await domeggook.order(c, { ...line, option: "02_00" }, max(8320))).toBe("77");
+  });
+  it("옵션이 하나뿐인 상품은 그 옵션으로 넣는다", async () => {
+    const orders = serve({ selectOpt: JSON.stringify({ type: "combination", data: { "03": doc.selectOpt.data["00_00"] } }) });
+    await domeggook.order(c, line, many);
+    expect(orders[0].get("item[12345678]")).toContain("||03|2||");
+  });
+  it("상품 링크: 페이지는 긁지 않고, 연결된 계정의 공식 API 로만 읽는다", async () => {
+    const { s } = await shop("sc-dome@test.kr"), url = "https://www.domeggook.com/12345678?from=x";
+    vi.stubGlobal("fetch", async () => { throw new Error("부르면 안 된다"); });
+    await expect(createFromUrl(s, url)).rejects.toThrow("막고 있어요");
+    const sup = await createSupplier(s, { name: "도매꾹", connectType: "api", email: null, memo: "" });
+    let usable = "true";
+    vi.stubGlobal("fetch", async (u: string, init: RequestInit) => {
+      const mode = (init.method === "GET" ? new URL(u).searchParams : new URLSearchParams(init.body as any)).get("mode");
+      return Response.json({ domeggook: mode === "getItemView" ? { ...doc.item.domeggook, desc: { license: { usable }, contents: { item: '<div><img src="https://example.com/images/sample_detail.jpg">맛있는 드레싱</div>' } } } : { sId: "S", id: "b", sIdRenewDate: 1 } });
+    });
+    await connectMall(s, sup, "domeggook", { apiKey: "K", id: "b", pw: "p", market: "dome", ip: "1.1.1.1" });
+    expect(await getProduct(s, await createFromUrl(s, url))).toMatchObject({ title: "샐러드 드레싱 285g", cost_krw: 3960, price_krw: null, supplier_id: sup, supplier_code: "12345678", source_text: "맛있는 드레싱",
+      images: ["https://example.com/images/sample_760.jpg", "https://example.com/images/sample_detail.jpg"] });
+    usable = "false";
+    expect((await getProduct(s, await createFromUrl(s, url)))!.images).toEqual([]);
   });
   it("송장을 읽고, 키 오류는 주문이 안 들어간 확실한 실패로 본다", async () => {
     serve({}, doc.keyError);
