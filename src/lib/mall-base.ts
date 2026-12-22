@@ -7,7 +7,13 @@ export type Mall = keyof typeof MALLS;
 
 export type MallLine = { code: string; option: string; qty: number; recipient: Recipient; shop: string; orderNo: string };
 /** 도매몰 상품의 지금 상태. price 는 수량에 따른 개당 값, ship 은 배송비. */
-export type MallItem = { selling: boolean; stock: number | null; price: (qty: number) => number | null; ship: (qty: number) => number };
+export type MallItem = { selling: boolean; stock: number | null; price: (qty: number) => number | null; ship: (qty: number) => number;
+  min: number; // 이보다 적게는 못 산다
+  unit: number; // 이 수의 배수로만 살 수 있다
+  /** 옵션코드의 추가금과 재고. 상품에 옵션이 없으면 빈 코드만 되고, 못 사는 옵션은 null. */
+  option: (code: string) => { add: number; stock: number | null } | null;
+  extra: (zip: string) => number; // 지역 추가 배송비
+};
 /** max: 상품값(goods)이나 배송비까지 더한 금액(total)이 이보다 비싸면 넣지 않는다(손해 막기). 상한이 없으면 Infinity. */
 export type MallAdapter<C> = {
   connect: (f: { apiKey: string; id: string; pw: string; market: string; ip: string }) => Promise<C>;

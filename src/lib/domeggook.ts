@@ -46,8 +46,22 @@ export function tier(v: unknown, qty: number): number | null {
 export function readItem(d: any, market: Creds["market"]): MallItem {
   const deli = (market === "supply" && d.deli?.supply) || d.deli?.dome || {}, pay = deli.pay ?? d.deli?.pay;
   const stock = d.qty?.inventory == null ? null : Number(d.qty.inventory);
+  // 주문옵션은 JSON 글자로 온다. data 의 키가 옵션코드(문서 '주문옵션 가격 확인').
+  let so: any = null;
+  try { so = typeof d.selectOpt === "string" ? JSON.parse(d.selectOpt || "null") : d.selectOpt; } catch { /* 옵션을 못 읽으면 옵션 없는 상품처럼 두고, 옵션코드가 틀리면 도매꾹이 거절한다 */ }
+  const opts: Record<string, any> = so?.data ?? {}, combo = so?.type === "combination"; // 독립형은 재고(qty)를 안 쓰고 코드 모양도 문서에 없다
+  const [on, add] = market === "supply" ? ["sup", "supPrice"] : ["dom", "domPrice"], hasOpts = Object.keys(opts).length > 0;
   return {
     selling: d.basis?.status === "판매중" && d.price?.[market] != null, stock,
+    min: market === "dome" ? Number(d.qty?.domeMoq) || 1 : 1,
+    unit: Number(d.qty?.[market === "supply" ? "supplyUnit" : "domeUnit"]) || 1,
+    option: (code) => {
+      if (!hasOpts) return { add: 0, stock: null };
+      const o = opts[code];
+      if (!o) return combo || !code ? null : { add: 0, stock: null };
+      return Number(o.hid) === 0 && Number(o[on]) === 1 ? { add: Number(o[add]) || 0, stock: combo ? Number(o.qty) || 0 : null } : null;
+    },
+    extra: (zip) => (/^63/.test(zip) ? Number(d.deli?.feeExtra?.jeju) || 0 : 0), // shortcut: 제주만 본다. 섬 우편번호 표를 넣으면 islands 도 더한다
     price: (q) => tier(d.price?.[market], q),
     ship: (q) => {
       if (pay === "무료배송") return 0;
@@ -74,7 +88,6 @@ export const domeggook: MallAdapter<Creds> = {
 
   item: async (c, code) => readItem(await call("GET", { ver: "4.6", mode: "getItemView", aid: c.apiKey, no: code }), c.market),
 
-  // shortcut: 옵션 추가금은 보지 않고 기본 상품값만 견준다. 실제 상품으로 옵션 값 모양을 확인하면 더한다.
   async order(c, l, max) {
     if (!/^\d+$/.test(l.code)) throw new MallError("상품에 도매꾹 상품번호(숫자)를 넣어 주세요");
     if (l.option && !/^\d{2}(_\d{2})*$/.test(l.option)) throw new MallError("도매꾹 옵션코드는 01 이나 01_03 처럼 넣어 주세요");
@@ -87,9 +100,14 @@ export const domeggook: MallAdapter<Creds> = {
     const it = await this.item!(c, l.code).catch((e) => { throw new MallError((e as Error).message); });
     if (!it.selling) throw new MallError("도매꾹에서 팔지 않는 상품이에요");
     if (it.stock != null && it.stock < l.qty) throw new MallError(`도매꾹 재고가 ${it.stock}개뿐이에요`);
+    if (l.qty < it.min) throw new MallError(`도매꾹에서 ${it.min}개부터 살 수 있는 상품이에요`);
+    if (l.qty % it.unit) throw new MallError(`도매꾹에서 ${it.unit}개 단위로만 살 수 있는 상품이에요`);
+    const opt = it.option(l.option);
+    if (!opt) throw new MallError(l.option ? `도매꾹에서 옵션 ${l.option}을 팔지 않아요. 옵션을 다시 이어 주세요` : "도매꾹 옵션이 있는 상품이에요. 옵션코드를 이어 주세요");
+    if (opt.stock != null && opt.stock < l.qty) throw new MallError(`도매꾹 옵션 재고가 ${opt.stock}개뿐이에요`);
     const each = it.price(l.qty);
     if (each == null) throw new MallError("도매꾹에서 상품값을 확인하지 못했어요");
-    assertPrice("도매꾹", each * l.qty, it.ship(l.qty), max);
+    assertPrice("도매꾹", (each + opt.add) * l.qty, it.ship(l.qty) + it.extra(r.postCode), max);
     const send = (who: "P" | "S") => call("POST", {
       ver: "4.3", mode: "setOrder", aid: c.apiKey, id: c.id, sId: c.sId, receipt: "0", notify: "false", market: c.market,
       [`item[${l.code}]`]: `${c.market}||${who}||${l.option || "00"}|${l.qty}||${cut(l.orderNo, 256)}||${cut(r.memo ?? "", 256)}`,
@@ -99,11 +117,11 @@ export const domeggook: MallAdapter<Creds> = {
     const d = await send("P").catch((e) => { if (/WHO_ERROR$/.test(e.dcode ?? "")) return send("S"); throw e; });
     const o = Array.isArray(d.order) ? d.order[0] : d.order;
     if (d.result !== "SUCCESS" || !o?.orderNo) throw new MallError("도매꾹이 주문번호를 주지 않았어요", true);
-    return String(o.orderNo);
+    return String(o.orderNo).replace(/^OR/i, "");
   },
 
   async track(c, no) {
-    const d = await call("GET", { ver: "4.1", mode: "getOrderView", aid: c.apiKey, id: c.id, sId: c.sId, for: "buy", no });
+    const d = await call("GET", { ver: "4.1", mode: "getOrderView", aid: c.apiKey, id: c.id, sId: c.sId, for: "buy", no: no.replace(/^OR/i, "") }); // 숫자만 받는다
     const o = Array.isArray(d.items) ? d.items[0] : d.items;
     if (!o) throw new MallError("도매꾹에서 주문을 찾지 못했어요");
     return {

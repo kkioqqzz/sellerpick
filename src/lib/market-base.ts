@@ -89,9 +89,26 @@ export type MarketClaim = { orderSn: string; kind: "cancel" | "return" | "exchan
 /** 발송지연 이유(네이버 커머스API 코드). */
 export const DELAY_REASONS = { PRODUCT_PREPARE: "상품 준비 중", CUSTOMER_REQUEST: "고객 요청", CUSTOM_BUILD: "주문 제작", RESERVED_DISPATCH: "예약 발송", OVERSEA_DELIVERY: "해외 배송", ETC: "기타" } as const;
 export type OpenOrder = { orderSn: string; parentOrderSn: string; ref: Record<string, any> };
-export type Shipment = OpenOrder & { goodsId: string | null; skuId: string | null; quantity: number; carrier: string; trackingNumber: string };
+/** retry: 앞선 시도가 있었다(판매처에는 이미 들어갔을 수 있다). mates: 같은 송장으로 나가는 같은 묶음의 다른 주문. */
+export type Shipment = OpenOrder & { goodsId: string | null; skuId: string | null; quantity: number; carrier: string; trackingNumber: string; retry?: boolean; mates?: OpenOrder["ref"][] };
 
 export class MarketError extends Error {}
+
+/**
+ * 판매처 호출. 호출량을 넘겼다는 답(429)은 처리되지 않은 것이라 잠깐 쉬고 다시 보낸다(네이버는 초당 2번까지).
+ * 시간당·하루 한도(QUOTA)는 기다려도 안 풀려서 그대로 돌려준다.
+ */
+export async function marketFetch(url: string, init: RequestInit, ms = 20_000): Promise<Response> {
+  for (let i = 0; ; i++) {
+    const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+    if (r.status !== 429 || i === 3 || /QUOTA/.test(await r.clone().text())) return r;
+    const wait = Number(r.headers.get("retry-after")) * 1000 || 1100 * (i + 1);
+    await new Promise((ok) => setTimeout(ok, Math.min(wait, 10_000)));
+  }
+}
+
+/** 국제 표기(+82 50-…)로 오는 전화번호를 국내 표기로. 공급처와 도매몰은 국내 번호만 받는다. */
+export const krPhone = (p: string) => (/^\+?82[\s-]?0?[1-9]/.test(p.trim()) ? p.trim().replace(/^\+?82[\s-]?0?/, "0") : p);
 
 // 택배사 이름 → 판매처 코드. 쿠팡·네이버는 네이버 커머스API 문서의 코드표(쿠팡은 KDEXP만 문서 예시로 확인).
 const COMMON: Record<string, string> = {

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { MarketError, carrierCode, kstDate, kstDay, kstDigits, kstIso, kstTime, type MarketOrderLine, type OpenOrder, type Platform, type Shipment } from "./market-base";
+import { MarketError, carrierCode, kstDate, kstDay, kstDigits, kstIso, kstTime, marketFetch, type MarketClaim, type MarketOrderLine, type OpenOrder, type Platform, type Shipment } from "./market-base";
 import { normalizeCarrier } from "./order-sheet";
 
 // 토스쇼핑·G마켓·옥션·11번가·카카오톡 스토어·카페24·플레이오토. 모양은 markets.ts 와 같다.
@@ -9,7 +9,7 @@ const chunk = <T>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length 
 const join = (...a: unknown[]) => a.filter(Boolean).join(" ").trim();
 
 async function json(url: string, init: RequestInit) {
-  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+  const r = await marketFetch(url, init);
   return { r, j: (await r.json().catch(() => ({}))) as any };
 }
 
@@ -31,12 +31,16 @@ async function tossToken(c: TossCreds) {
   return j.access_token as string;
 }
 
-async function tossCall(c: TossCreds, method: string, path: string, body?: unknown) {
+async function tossCall(c: TossCreds, method: string, path: string, body?: unknown, tries = 3): Promise<any> {
   const { r, j } = await json(TOSS + path, {
     method, headers: { Authorization: `Bearer ${await tossToken(c)}`, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (r.status === 401) tossTokens.delete(c.clientId);
+  if (j.error?.errorCode === "TOO_MANY_REQUEST" && tries) { // 토스는 호출량 초과도 200 으로 답한다
+    await new Promise((ok) => setTimeout(ok, 1100));
+    return tossCall(c, method, path, body, tries - 1);
+  }
   if (!r.ok || j.resultType === "FAIL") throw new MarketError(`토스쇼핑 오류: ${j.error?.reason ?? r.status}`);
   return j.success;
 }
@@ -65,9 +69,9 @@ export const toss = {
     for (const ids of chunk(rows.filter((x) => x.paid).map((x) => x.orderProductId), 100)) {
       await tossCall(c, "PUT", "/orders/products/status", { orderProductIds: ids, status: "PREPARING_PRODUCT" });
     }
-    return rows.map((x) => ({
+    return rows.map((x): MarketOrderLine => ({
       parentOrderSn: String(x.orderId), orderSn: String(x.orderProductId), goodsId: String(x.productId), skuId: x.productItemId ? String(x.productItemId) : null,
-      goodsName: x.productName, spec: x.optionName || "기본", quantity: x.quantity, orderedAt: kstDate(x.orderedAt) ?? new Date(),
+      goodsName: x.productName, spec: x.optionName || "기본", quantity: x.quantity, saleKrw: x.price ?? null, orderedAt: kstDate(x.orderedAt) ?? new Date(),
       shipBy: dayEnd(x.shippingDeadlineAt),
       recipient: { name: x.receiverName ?? "", phone: x.receiverPhone || x.receiverRealPhone || "", postCode: x.zipCode ?? "", address: join(x.address, x.detailAddress), memo: x.shippingNote || undefined },
       ref: { orderProductId: x.orderProductId },
@@ -79,6 +83,23 @@ export const toss = {
     for (const o of open) {
       const x = await tossCall(c, "GET", `/orders/products/${o.ref.orderProductId}`);
       if (x?.orderProductStatus === "CANCELED_PAYMENT") out.add(o.orderSn);
+    }
+    return out;
+  },
+
+  /** 상태를 안 적으면 모든 상태의 주문이 온다. */
+  async claims(c: TossCreds, since: Date): Promise<MarketClaim[]> {
+    const out: MarketClaim[] = [];
+    let nextCursor = "";
+    for (let page = 0; page < 40; page++) {
+      const s = await tossCall(c, "GET", `/orders/v2?${new URLSearchParams({ startDate: kstDay(since), endDate: kstDay(new Date()), limit: "50", ...(nextCursor && { nextCursor }) })}`);
+      for (const x of s?.results ?? []) {
+        const st = String(x.orderProductStatus), kind = /CANCEL/.test(st) ? "cancel" : /EXCHANGE|CLAIM_DELIVERING/.test(st) ? "exchange" : "return";
+        if (st === "CANCELED_PAYMENT" || !/CLAIM|RETURN|EXCHANGE/.test(st)) continue;
+        out.push({ orderSn: String(x.orderProductId), kind, note: "", state: /REJECTED/.test(st) ? "rejected" : /COMPLETED/.test(st) ? "done" : "open" });
+      }
+      nextCursor = s?.nextCursor ? String(s.nextCursor) : "";
+      if (!nextCursor) break;
     }
     return out;
   },
@@ -146,6 +167,9 @@ function esm(name: string, site: "A" | "G") {
   const optionText = (l: any[] | null | undefined) => (l ?? []).filter((x) => x.ItemOptionValue)
     .map((x) => x.ItemOptionValue + (l!.length > 1 && x.ItemOptionOrderCnt > 1 ? ` × ${x.ItemOptionOrderCnt}` : "")).join(", ");
 
+  const status = async (c: EsmCreds, o: OpenOrder) =>
+    [await call(c, "/shipping/v1/Delivery/GetDeliveryStatus", { OrderNo: o.ref.orderNo })].flat().find((x) => String(x?.OrderNo) === o.orderSn);
+
   return {
     check: (c: EsmCreds) => orders(c, 1, new Date()),
 
@@ -173,9 +197,16 @@ function esm(name: string, site: "A" | "G") {
     async canceled(c: EsmCreds, open: OpenOrder[]) {
       const out = new Set<string>();
       for (const o of open) {
-        const d = await call(c, "/shipping/v1/Delivery/GetDeliveryStatus", { OrderNo: o.ref.orderNo });
-        if ([d].flat().some((x) => String(x?.OrderNo) === o.orderSn && (x.Status === 6 || x.ClaimStatus === 3))) out.add(o.orderSn);
+        const x = await status(c, o);
+        if (x?.Status === 6 || x?.ClaimStatus === 3) out.add(o.orderSn);
       }
+      return out;
+    },
+
+    /** 아직 안 보낸 주문에 진행 중인 클레임이 있으면 발주를 멈춘다. */
+    async claims(c: EsmCreds, _since: Date, open: OpenOrder[]): Promise<MarketClaim[]> {
+      const out: MarketClaim[] = [];
+      for (const o of open) if ([1, 2].includes((await status(c, o))?.ClaimStatus)) out.push({ orderSn: o.orderSn, kind: "cancel", state: "open", note: "" });
       return out;
     },
 
@@ -199,7 +230,7 @@ export const xmlOrders = (xml: string) => [...xml.matchAll(/<(?:\w+:)?order>([\s
   Object.fromEntries([...m[1].matchAll(/<(\w+)>([\s\S]*?)<\/\1>/g)].map((f) => [f[1], xmlText(f[2])])) as Record<string, string>);
 
 async function eleven(c: ElevenCreds, path: string) {
-  const r = await fetch(`https://api.11st.co.kr/rest${path}`, { headers: { openapikey: c.apiKey }, signal: AbortSignal.timeout(20_000) });
+  const r = await marketFetch(`https://api.11st.co.kr/rest${path}`, { headers: { openapikey: c.apiKey } });
   const buf = Buffer.from(await r.arrayBuffer());
   const xml = new TextDecoder(/encoding=["']utf-8/i.test(buf.subarray(0, 100).toString("latin1")) ? "utf-8" : "euc-kr").decode(buf);
   const code = Number(xml.match(/<(?:\w+:)?result_code>\s*(-?\d+)/)?.[1] ?? 0);
@@ -309,6 +340,13 @@ export const kakao = {
     return new Set(rows.filter((o) => /(Cancel|Refund)Complete$/.test(o.orderBase?.status)).map((o) => String(o.id)));
   },
 
+  /** 아직 안 보낸 주문의 상태가 배송이 아니라 취소·환불·반품·교환 쪽이면 발주를 멈춘다. */
+  async claims(c: KakaoCreds, _since: Date, open: OpenOrder[]): Promise<MarketClaim[]> {
+    return (await kakaoDetails(c, open.map((o) => o.ref.orderId)))
+      .filter((o) => /Cancel|Refund|Return|Exchange/.test(o.orderBase?.status) && !/Complete$/.test(o.orderBase.status))
+      .map((o) => ({ orderSn: String(o.id), kind: "cancel", state: "open", note: "" }));
+  },
+
   async ship(c: KakaoCreds, s: Shipment) {
     await kakaoCall(c, "POST", "/v1/shopping/orders/deliveries/invoices", [{
       orderId: Number(s.ref.orderId), shippingMethod: "SHIPPING",
@@ -391,6 +429,18 @@ export const cafe24 = {
     return out;
   },
 
+  /** 아직 안 보낸 주문 품목의 상태 코드 C0·C1·C3 은 취소 신청·접수·처리 중, .11 은 거부. */
+  async claims(c: Cafe24Creds, _since: Date, open: OpenOrder[]): Promise<MarketClaim[]> {
+    const out: MarketClaim[] = [];
+    for (const ids of chunk([...new Set(open.map((o) => o.ref.orderId))], 50)) {
+      const { orders = [] } = await cafe24Call(c, "GET", `/orders?${new URLSearchParams({ order_id: ids.join(","), embed: "items", limit: "500" })}`);
+      for (const o of orders) for (const i of o.items ?? []) if (/^C[013]/.test(i.order_status)) {
+        out.push({ orderSn: i.order_item_code, kind: "cancel", state: i.order_status === "C11" ? "rejected" : "open", note: "" });
+      }
+    }
+    return out;
+  },
+
   async ship(c: Cafe24Creds, s: Shipment) {
     const { carriers = [] } = await cafe24Call(c, "GET", "/carriers?limit=100");
     const hit = carriers.find((x: any) => normalizeCarrier(x.shipping_carrier ?? "") === s.carrier);
@@ -468,6 +518,12 @@ export const playauto = {
   async canceled(c: PlayautoCreds, open: OpenOrder[]) {
     const gone = new Set((await playautoOrders(c, "ord_status_mdate", new Date(Date.now() - 14 * 864e5), ["취소완료"])).map((o) => String(o.uniq)));
     return new Set(open.map((o) => o.orderSn).filter((sn) => gone.has(sn)));
+  },
+
+  async claims(c: PlayautoCreds, since: Date): Promise<MarketClaim[]> {
+    return (await playautoOrders(c, "ord_status_mdate", since, ["취소요청", "반품요청", "교환요청"])).map((o) => ({
+      orderSn: String(o.uniq), kind: /^취소/.test(o.ord_status) ? "cancel" : /^반품/.test(o.ord_status) ? "return" : "exchange", state: "open", note: "",
+    }));
   },
 
   /** 송장은 묶음번호 단위라, 여러 주문이 묶여 있으면 이 주문만 떼어 낸 뒤 출고지시하고 송장을 적어 출고완료로 바꾼다. */

@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
-import { CLAIMS, listOrders, marketName, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
+import { CLAIMS, listAlerts, listOrders, marketName, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import { PLATFORMS } from "@/lib/markets";
 import { DELAY_REASONS, kstDay } from "@/lib/market-base";
 import { listProducts } from "@/lib/products";
 import { trackingExports } from "@/lib/order-import";
 import {
-  cancelOrderAction, createTestOrderAction, delayOrderAction, dropClaimAction, finishClaimAction, openClaimAction, importOrdersAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
+  cancelOrderAction, clearAlertAction, createTestOrderAction, delayOrderAction, dropClaimAction, finishClaimAction, openClaimAction, importOrdersAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
   trackingFileAction,
 } from "../../actions";
 import { CopyFields, CopySheet, DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
@@ -115,12 +115,13 @@ export default async function Orders({ searchParams }: { searchParams: Search })
     );
   }
   const q = await searchParams;
-  const [orders, groups, conns, products, exports] = await Promise.all([
+  const [orders, groups, conns, products, exports, alerts] = await Promise.all([
     listOrders(s.id),
     sheetGroups(s.id),
     withSeller(s.id, (tx) => tx`select platform from store_connections where not test_mode`),
     listProducts(s.id),
     trackingExports(s.id),
+    listAlerts(s.id),
   ]);
   const live = conns.length > 0;
   const claims = orders.filter((o) => o.claim_at && !o.claim_done_at);
@@ -150,6 +151,19 @@ export default async function Orders({ searchParams }: { searchParams: Search })
         claimDropped: "요청을 없앴어요.", pushed: "판매처에 송장을 등록했어요.",
       }} />
       {!live && <p className="hint" style={{ margin: "-8px 0 12px" }}>연결된 판매처가 없어 테스트 모드예요. 테스트 주문의 송장은 판매처로 보내지 않아요. <Link href="/settings">판매처 연결</Link></p>}
+
+      {alerts.length > 0 && (
+        <div className="sec" id="alerts">
+          <h2>공급처에 알려 주세요 <small>{alerts.length}건</small></h2>
+          <p className="hint" style={{ margin: "-4px 0 8px" }}>이미 넘긴 발주가 바뀌었는데 메일로 알리지 못했어요. 공급처에 먼저 연락해 주세요.</p>
+          <div className="panel">{alerts.map((a) => (
+            <div key={a.id} className="row">
+              <span className="t"><b>{a.supplier}</b><small className="wrap">{a.alert}</small></span>
+              <form action={clearAlertAction.bind(null, a.id)}><button className="btn sm">알렸어요</button></form>
+            </div>
+          ))}</div>
+        </div>
+      )}
 
       {claims.length > 0 && (
         <div className="sec" id="claims">

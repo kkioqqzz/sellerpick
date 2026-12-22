@@ -2,9 +2,9 @@ import crypto from "node:crypto";
 import { decrypt, encrypt } from "./crypto";
 import { withSeller } from "./db";
 import bcrypt from "bcryptjs";
-import { appCreds, confirmShipment, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds } from "./temu";
+import { appCreds, confirmShipment, fetchCancelRequests, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds } from "./temu";
 import {
-  DELAY_REASONS, FORMS, MarketError, carrierCode, kstDay, kstIso, ready, type KeyPlatform, type MarketOrderLine, type MarketClaim, type OpenOrder, type Platform, type Shipment,
+  DELAY_REASONS, FORMS, MarketError, carrierCode, kstDate, kstDay, kstIso, marketFetch, ready, type KeyPlatform, type MarketOrderLine, type MarketClaim, type OpenOrder, type Platform, type Shipment,
 } from "./market-base";
 import { auction, cafe24, cafe24Exchange, elevenst, gmarket, kakao, playauto, toss } from "./markets-more";
 
@@ -30,14 +30,13 @@ export function coupangAuth(c: CoupangCreds, method: string, path: string, query
 async function coupangCall<T = any>(c: CoupangCreds, method: string, path: string, opts: { query?: Record<string, string | number | undefined>; body?: unknown } = {}): Promise<T> {
   const query = Object.entries(opts.query ?? {}).filter(([, v]) => v !== undefined && v !== "")
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&");
-  const r = await fetch(COUPANG + path + (query ? `?${query}` : ""), {
+  const r = await marketFetch(COUPANG + path + (query ? `?${query}` : ""), {
     method,
     headers: {
       Authorization: coupangAuth(c, method, path, query), Accept: "application/json",
       ...(opts.body !== undefined && { "Content-Type": "application/json;charset=UTF-8" }),
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    signal: AbortSignal.timeout(20_000),
   });
   const j = await r.json().catch(() => ({}));
   // 쿠팡은 업무 오류도 HTTP 200 + code "ERROR" 로 줄 때가 있다.
@@ -55,70 +54,124 @@ const coupang: Adapter = {
     createdAtFrom: `${kstDay(new Date(Date.now() - 864e5))}+09:00`, createdAtTo: `${kstDay(new Date())}+09:00`, status: "ACCEPT", maxPerPage: 1,
   } }),
 
-  /** 결제완료(ACCEPT)·상품준비중(INSTRUCT) 발주서를 가져오고, 결제완료는 상품준비중으로 넘긴다(그래야 송장을 올릴 수 있음). */
-  async fetchNew(c: CoupangCreds, since: Date): Promise<MarketOrderLine[]> {
-    const lines: MarketOrderLine[] = [], accept: number[] = [];
-    for (const status of ["ACCEPT", "INSTRUCT"]) {
+  /**
+   * 결제완료(ACCEPT)를 상품준비중으로 넘긴 뒤(그래야 송장을 올릴 수 있음) 상품준비중 목록에서 읽는다. 결제완료 때는 고객이 주소를 바꿀 수 있고,
+   * 환불이 걸린 주문은 넘어가지 않아 저절로 빠진다. 중간에 끊겨도 다음 수집 때 다시 잡힌다.
+   */
+  async fetchNew(c: CoupangCreds, since: Date, known: Map<string, number>): Promise<MarketOrderLine[]> {
+    const list = async (status: string) => {
+      const out: any[] = [];
       let nextToken: string | undefined;
       for (let page = 0; page < 40; page++) {
         const r = await coupangCall(c, "GET", ordersheets(c, "v5"), { query: {
           createdAtFrom: `${kstDay(since)}+09:00`, createdAtTo: `${kstDay(new Date())}+09:00`, status, maxPerPage: 50, nextToken,
         } });
-        for (const o of r.data ?? []) {
-          if (status === "ACCEPT") accept.push(o.shipmentBoxId);
-          const rc = o.receiver ?? {};
-          for (const it of o.orderItems ?? []) {
-            const qty = (it.shippingCount ?? 0) - (it.cancelCount ?? 0);
-            if (qty <= 0) continue;
-            lines.push({
-              parentOrderSn: String(o.orderId), orderSn: `${o.shipmentBoxId}-${it.vendorItemId}`,
-              goodsId: String(it.sellerProductId ?? it.vendorItemId), skuId: String(it.vendorItemId),
-              goodsName: it.sellerProductName || it.vendorItemName, spec: it.sellerProductItemName || it.vendorItemName || "",
-              quantity: qty, saleKrw: money(it.salesPrice) == null ? null : money(it.salesPrice)! * qty, orderedAt: new Date(o.orderedAt ?? o.paidAt ?? Date.now()), shipBy: null,
-              recipient: { name: rc.name ?? "", phone: rc.safeNumber ?? "", postCode: rc.postCode ?? "", address: [rc.addr1, rc.addr2].filter(Boolean).join(" "), memo: o.parcelPrintMessage || undefined },
-              ref: { shipmentBoxId: o.shipmentBoxId, orderId: o.orderId, vendorItemId: it.vendorItemId },
-            });
-          }
+        out.push(...(r.data ?? []));
+        nextToken = r.nextToken || undefined;
+        if (!nextToken) break;
+      }
+      return out;
+    };
+    const accept = (await list("ACCEPT")).map((o) => o.shipmentBoxId);
+    let failed: unknown;
+    for (let i = 0; i < accept.length; i += 50) {
+      await coupangCall(c, "PATCH", `${ordersheets(c, "v4")}/acknowledgement`, { body: { vendorId: c.vendorId, shipmentBoxIds: accept.slice(i, i + 50) } })
+        .catch((e) => { failed = e; console.error("쿠팡 상품준비중 처리 실패", (e as Error).message); });
+    }
+    const lines = (await list("INSTRUCT")).flatMap((o) => (o.orderItems ?? []).flatMap((it: any): MarketOrderLine[] => {
+      const qty = (it.shippingCount ?? 0) - (it.cancelCount ?? 0), orderSn = `${o.shipmentBoxId}-${it.vendorItemId}`;
+      // 환불 대기 수량이 있으면 몇 개를 보낼지 아직 모른다. 정리된 뒤에 받는다.
+      if (qty <= 0 || (it.holdCountForCancel > 0 && !known.has(orderSn))) return [];
+      const rc = o.receiver ?? {};
+      return [{
+        parentOrderSn: String(o.orderId), orderSn, goodsId: String(it.sellerProductId ?? it.vendorItemId), skuId: String(it.vendorItemId),
+        goodsName: it.sellerProductName || it.vendorItemName, spec: it.sellerProductItemName || it.vendorItemName || "",
+        quantity: qty, saleKrw: money(it.salesPrice) == null ? null : money(it.salesPrice)! * qty, orderedAt: kstDate(o.orderedAt ?? o.paidAt) ?? new Date(), shipBy: null,
+        recipient: { name: rc.name ?? "", phone: rc.safeNumber || rc.receiverNumber || "", postCode: rc.postCode ?? "", address: [rc.addr1, rc.addr2].filter(Boolean).join(" "), memo: o.parcelPrintMessage || undefined },
+        ref: { shipmentBoxId: o.shipmentBoxId, orderId: o.orderId, vendorItemId: it.vendorItemId },
+      }];
+    }));
+    if (failed && !lines.length) throw failed;
+    return lines;
+  },
+
+  /** 묶음배송 단위로 다시 조회한다. 다 취소된 묶음은 오류(400)로, 일부 취소는 항목의 취소 수량으로 알 수 있다. */
+  async canceled(c: CoupangCreds, open: OpenOrder[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    const boxes = new Map<number, OpenOrder[]>();
+    for (const o of open) boxes.set(o.ref.shipmentBoxId, [...(boxes.get(o.ref.shipmentBoxId) ?? []), o]);
+    let failed: unknown;
+    for (const [box, os] of boxes) {
+      const d = await coupangBox(c, box).catch((e) => { failed = e; return undefined; }); // 한 건이 막혀도 나머지는 확인한다
+      if (d === undefined) continue;
+      for (const o of os) {
+        const it = d?.orderItems?.find((x: any) => x.vendorItemId === o.ref.vendorItemId);
+        if (d === null || (it && (it.canceled || (it.cancelCount ?? 0) >= (it.shippingCount ?? 1)))) out.add(o.orderSn);
+      }
+    }
+    if (failed && !out.size) throw failed;
+    return out;
+  },
+
+  /** 출고중지요청(RU)은 아직 안 보낸 주문의 취소, 반품접수(UC)·반품완료(CC)는 보낸 뒤의 반품. */
+  async claims(c: CoupangCreds, since: Date): Promise<MarketClaim[]> {
+    const last = new Map<string, MarketClaim>();
+    for (const status of ["RU", "UC", "CC"]) {
+      let nextToken: string | undefined;
+      for (let page = 0; page < 40; page++) {
+        const r = await coupangCall(c, "GET", `/v2/providers/openapi/apis/api/v6/vendors/${c.vendorId}/returnRequests`, { query: {
+          createdAtFrom: kstDay(since), createdAtTo: kstDay(new Date()), status, maxPerPage: 50, nextToken,
+        } });
+        for (const x of r.data ?? []) for (const it of x.returnItems ?? []) {
+          const orderSn = `${it.shipmentBoxId}-${it.vendorItemId}`;
+          last.set(orderSn, {
+            orderSn, kind: status === "RU" ? "cancel" : "return", state: status === "CC" ? "done" : "open",
+            note: it.cancelCount < it.purchaseCount ? `${it.purchaseCount}개 중 ${it.cancelCount}개` : "",
+          });
         }
         nextToken = r.nextToken || undefined;
         if (!nextToken) break;
       }
     }
-    for (let i = 0; i < accept.length; i += 50) {
-      await coupangCall(c, "PATCH", `${ordersheets(c, "v4")}/acknowledgement`, { body: { vendorId: c.vendorId, shipmentBoxIds: accept.slice(i, i + 50) } });
-    }
-    return lines;
+    return [...last.values()];
   },
 
-  /** 묶음배송 단위로 다시 조회해서, 항목의 취소 수량이 주문 수량 이상이면 취소로 본다. */
-  async canceled(c: CoupangCreds, open: OpenOrder[]): Promise<Set<string>> {
-    const out = new Set<string>();
-    const boxes = new Map<number, OpenOrder[]>();
-    for (const o of open) boxes.set(o.ref.shipmentBoxId, [...(boxes.get(o.ref.shipmentBoxId) ?? []), o]);
-    for (const [box, os] of boxes) {
-      const r = await coupangCall(c, "GET", `${ordersheets(c, "v5")}/${box}`);
-      const d = Array.isArray(r.data) ? r.data[0] : r.data;
-      for (const o of os) {
-        const it = (d?.orderItems ?? []).find((x: any) => x.vendorItemId === o.ref.vendorItemId);
-        if (it && (it.cancelCount ?? 0) >= (it.shippingCount ?? 0)) out.add(o.orderSn);
-      }
-    }
-    return out;
-  },
-
+  /** 한 묶음에 상품이 여럿이면 모두 같은 송장일 때만 한 번에 올리고, 아니면 분리배송으로 나눈다(남은 상품은 출고 예정일을 적어야 함). */
   async ship(c: CoupangCreds, s: Shipment) {
+    const d = await coupangBox(c, s.ref.shipmentBoxId);
+    if (d === null) throw new MarketError("쿠팡에서 취소되었거나 반품된 주문이라 송장을 등록할 수 없어요");
+    const items: any[] = (d?.orderItems ?? []).filter((x: any) => !x.canceled && (x.shippingCount ?? 1) > (x.cancelCount ?? 0));
+    const own = (x: any) => x.vendorItemId === s.ref.vendorItemId;
+    if (items.length && !items.some(own)) throw new MarketError("쿠팡 묶음에서 이 상품을 찾을 수 없어요. 이미 나눠 보냈을 수 있으니 쿠팡 Wing에서 송장을 확인해 주세요");
+    if (d?.invoiceNumber && String(d.invoiceNumber).replace(/\W/g, "") === s.trackingNumber) return; // 앞선 시도나 같은 묶음의 다른 상품이 이미 올렸다
+    const same = new Set([s.ref.vendorItemId, ...(s.mates ?? []).map((m) => m.vendorItemId)]);
+    const again = !!d?.splitShipping, rest = again ? [] : items.filter((x) => !same.has(x.vendorItemId));
+    if (rest.length && d.ableSplitShipping === false) throw new MarketError("쿠팡에서 나눠 보낼 수 없는 묶음 주문이에요. 같은 묶음의 상품을 한 상자로 보내고 같은 송장을 넣어 주세요");
+    const dto = (vendorItemId: number, wait = false) => ({
+      shipmentBoxId: s.ref.shipmentBoxId, orderId: s.ref.orderId, vendorItemId,
+      deliveryCompanyCode: carrierCode("쿠팡", s.carrier), invoiceNumber: wait ? "" : s.trackingNumber,
+      splitShipping: again || rest.length > 0, preSplitShipped: again,
+      estimatedShippingDate: wait ? kstDay(new Date(Date.now() + 2 * 864e5)) : "", // shortcut: 남은 상품은 이틀 뒤로 적는다(쿠팡은 한 번 적으면 못 바꿈). 공급처별 출고일이 생기면 그 값을 쓴다
+    });
+    const now = again || !items.length ? [s.ref.vendorItemId] : items.filter((x) => same.has(x.vendorItemId)).map((x) => x.vendorItemId);
     const r = await coupangCall(c, "POST", `/v2/providers/openapi/apis/api/v4/vendors/${c.vendorId}/orders/invoices`, { body: {
-      vendorId: c.vendorId,
-      orderSheetInvoiceApplyDtos: [{
-        shipmentBoxId: s.ref.shipmentBoxId, orderId: s.ref.orderId, vendorItemId: s.ref.vendorItemId,
-        deliveryCompanyCode: carrierCode("쿠팡", s.carrier), invoiceNumber: s.trackingNumber,
-        splitShipping: false, preSplitShipped: false, estimatedShippingDate: "",
-      }],
+      vendorId: c.vendorId, orderSheetInvoiceApplyDtos: [...now.map((v) => dto(v)), ...rest.map((x) => dto(x.vendorItemId, true))],
     } });
     const fail = (r.data?.responseList ?? []).find((x: any) => !x.succeed);
     if (fail) throw new MarketError(`쿠팡 송장 등록 실패: ${fail.resultMessage ?? fail.resultCode}`);
   },
 };
+
+/** 묶음배송 하나. 취소·반품된 묶음은 null("해당 주문이 취소 또는 반품되었습니다." 400). */
+async function coupangBox(c: CoupangCreds, box: number): Promise<any> {
+  try {
+    const r = await coupangCall(c, "GET", `${ordersheets(c, "v5")}/${box}`);
+    return (Array.isArray(r.data) ? r.data[0] : r.data) ?? {};
+  } catch (e) {
+    if (/취소 또는 반품/.test((e as Error).message)) return null;
+    throw e;
+  }
+}
 
 // ── 네이버 스마트스토어 (커머스API, 셀러가 직접 만든 애플리케이션 = SELF 토큰) ──
 
@@ -132,10 +185,9 @@ async function naverToken(c: NaverCreds) {
   const hit = naverTokens.get(c.clientId);
   if (hit && hit.until > Date.now()) return hit.token;
   const ts = Date.now();
-  const r = await fetch(`${NAVER}/v1/oauth2/token`, {
+  const r = await marketFetch(`${NAVER}/v1/oauth2/token`, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: c.clientId, timestamp: String(ts), grant_type: "client_credentials", client_secret_sign: naverSign(c, ts), type: "SELF" }),
-    signal: AbortSignal.timeout(20_000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw new MarketError(`스마트스토어 인증 실패: ${j.message ?? r.status}`);
@@ -145,11 +197,10 @@ async function naverToken(c: NaverCreds) {
 
 async function naverCall<T = any>(c: NaverCreds, method: string, path: string, opts: { query?: Record<string, string>; body?: unknown } = {}): Promise<T> {
   const q = opts.query ? `?${new URLSearchParams(opts.query)}` : "";
-  const r = await fetch(NAVER + path + q, {
+  const r = await marketFetch(NAVER + path + q, {
     method,
     headers: { Authorization: `Bearer ${await naverToken(c)}`, ...(opts.body !== undefined && { "Content-Type": "application/json" }) },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    signal: AbortSignal.timeout(20_000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new MarketError(`스마트스토어 오류: ${j.message ?? r.status}`);
@@ -238,6 +289,8 @@ const naver: Adapter = {
       trackingNumber: s.trackingNumber, dispatchDate: kstIso(new Date()),
     }] } });
     const fail = r.data?.failProductOrderInfos?.[0];
+    // 앞선 시도가 시간 초과였어도 네이버에는 들어갔을 수 있다.
+    if (fail && s.retry && (await naverDetails(c, [s.ref.productOrderId]))[0]?.delivery?.trackingNumber === s.trackingNumber) return;
     if (fail) throw new MarketError(`스마트스토어 발송 처리 실패: ${fail.message ?? fail.code}`);
   },
 };
@@ -245,11 +298,20 @@ const naver: Adapter = {
 // ── 테무 (기존 temu.ts 를 같은 모양으로) ──
 
 const temu: Adapter = {
-  async fetchNew(c: TemuCreds, since: Date): Promise<MarketOrderLine[]> {
+  async fetchNew(c: TemuCreds, since: Date, known: Map<string, number>): Promise<MarketOrderLine[]> {
     const lines = await fetchUnshippedOrders(c, since);
+    const none: Recipient = { name: "", phone: "", postCode: "", address: "" }; // 이미 받은 주문은 주소를 다시 묻지 않고, 못 읽은 주문은 다음 수집 때 다시 본다
     const recipients = new Map<string, Recipient>();
-    for (const l of lines) if (!recipients.has(l.parentOrderSn)) recipients.set(l.parentOrderSn, await fetchRecipient(c, l.parentOrderSn));
-    return lines.map((l) => ({ ...l, shipBy: null, recipient: recipients.get(l.parentOrderSn)!, ref: {} }));
+    let failed: unknown;
+    for (const l of lines) if (!known.has(l.orderSn) && !recipients.has(l.parentOrderSn)) {
+      recipients.set(l.parentOrderSn, await fetchRecipient(c, l.parentOrderSn).catch((e) => { failed = e; return none; }));
+    }
+    if (failed && [...recipients.values()].every((r) => r === none)) throw failed;
+    return lines.map((l) => ({ ...l, shipBy: null, recipient: recipients.get(l.parentOrderSn) ?? none, ref: {} }));
+  },
+  async claims(c: TemuCreds, _since: Date, open: OpenOrder[]): Promise<MarketClaim[]> {
+    const asked = await fetchCancelRequests(c, [...new Set(open.map((o) => o.parentOrderSn))]);
+    return open.filter((o) => asked.has(o.orderSn)).map((o) => ({ orderSn: o.orderSn, kind: "cancel", state: "open", note: "" }));
   },
   async canceled(c: TemuCreds, open: OpenOrder[]): Promise<Set<string>> {
     const st = await fetchOrderStatuses(c, [...new Set(open.map((o) => o.parentOrderSn))]);
@@ -261,11 +323,12 @@ const temu: Adapter = {
 };
 
 type Adapter = {
-  fetchNew: (c: any, since: Date) => Promise<MarketOrderLine[]>;
+  /** known: 이미 받은 주문번호와 수량. */
+  fetchNew: (c: any, since: Date, known: Map<string, number>) => Promise<MarketOrderLine[]>;
   canceled: (c: any, open: OpenOrder[]) => Promise<Set<string>>;
   ship: (c: any, s: Shipment) => Promise<void>;
-  /** 취소·반품·교환 요청. 없는 판매처는 셀러가 주문 화면에서 직접 접수한다. */
-  claims?: (c: any, since: Date) => Promise<MarketClaim[]>;
+  /** 취소·반품·교환 요청. open 은 아직 공급처가 안 보낸 주문. */
+  claims?: (c: any, since: Date, open: OpenOrder[]) => Promise<MarketClaim[]>;
   delay?: (c: any, o: OpenOrder, due: Date, reason: string) => Promise<void>;
   /** 연결 저장 전 확인. 틀리면 판매처 오류를 그대로 던진다. */
   check?: (c: any) => Promise<unknown>;
@@ -276,10 +339,10 @@ const ADAPTERS: Record<MarketCreds["platform"], Adapter> = {
 
 /** 판매처별로 같은 이름의 함수를 부른다. */
 export const market = {
-  fetchNew: (m: MarketCreds, since: Date) => ADAPTERS[m.platform].fetchNew(m.creds, since),
+  fetchNew: (m: MarketCreds, since: Date, known = new Map<string, number>()) => ADAPTERS[m.platform].fetchNew(m.creds, since, known),
   canceled: (m: MarketCreds, open: OpenOrder[]) => ADAPTERS[m.platform].canceled(m.creds, open),
   ship: (m: MarketCreds, s: Shipment) => ADAPTERS[m.platform].ship(m.creds, s),
-  claims: async (m: MarketCreds, since: Date) => (await ADAPTERS[m.platform].claims?.(m.creds, since)) ?? [],
+  claims: async (m: MarketCreds, since: Date, open: OpenOrder[] = []) => (await ADAPTERS[m.platform].claims?.(m.creds, since, open)) ?? [],
   delay: async (m: MarketCreds, o: OpenOrder, due: Date, reason: string) => ADAPTERS[m.platform].delay?.(m.creds, o, due, reason),
 };
 

@@ -9,17 +9,24 @@ export async function digestLines(sellerId: string): Promise<string[]> {
   const orders = (await listOrders(sellerId)).filter((o) => !o.is_test);
   const n = (f: (o: (typeof orders)[number]) => unknown) => orders.filter(f).length;
   const [handoffs, [x]] = await Promise.all([unreadHandoffs(sellerId), withSeller(sellerId, (tx) => tx`
-    select (select string_agg(last_sync_error, ' / ') from store_connections where not test_mode) as sync,
+    select (select count(*) from purchase_orders where alert is not null)::int as alerts,
+      (select count(*) from purchase_orders po join orders o on o.id = po.order_id where po.status = 'sent' and po.sheet_sent_at is null and po.sent_at < now() - interval '2 hours'
+        and not o.is_test and (o.claim_at is null or o.claim_done_at is not null))::int as unsent,
+      (select count(*) from purchase_orders where status = 'sent' and mall_note is not null)::int as stuck,
+      (select string_agg(last_sync_error, ' / ') from store_connections where not test_mode) as sync,
       (select count(*) from products where mall_alert is not null)::int as mall`)]);
   return ([
     [n((o) => shipUrgency(o) === "late"), "발송 기한이 지난 주문"],
     [n((o) => shipUrgency(o) === "soon"), "24시간 안에 보내야 하는 주문"],
+    [x.alerts, "공급처에 취소·수량 변경을 알려야 하는 발주"],
     [n((o) => o.claim_at && !o.claim_done_at), "취소·반품·교환 요청"],
     [n((o) => o.po_status === "push_failed"), "판매처에 송장이 안 들어간 주문"],
     [n((o) => o.status === "new"), "공급처를 안 정한 주문"],
+    [x.unsent, "아직 공급처에 안 보낸 발주"],
+    [x.stuck, "도매몰 주문을 확인해야 하는 발주"],
     [handoffs, "답을 기다리는 고객 상담"],
     [x.mall, "도매몰에서 품절되거나 값이 오른 상품"],
-  ] as [number, string][]).filter(([c]) => c > 0).map(([c, t]) => `${t} ${c}건`).concat(x.sync ? [`주문 수집이 멈췄어요: ${x.sync}`] : []);
+  ] as [number, string][]).filter(([c]) => c > 0).map(([c, t]) => `${t} ${c}건`).concat(x.sync ? [`주문 수집에 문제가 있어요: ${x.sync}`] : []);
 }
 
 /** 한국 시각 아침 9시대에 하루 한 번, 할 일이 있을 때만 메일로 알린다. 보낸 날을 먼저 찍어 두 번 가지 않게 한다. */

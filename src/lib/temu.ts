@@ -16,7 +16,8 @@ export function sign(params: Record<string, unknown>, secret: string): string {
   return crypto.createHash("md5").update(secret + joined + secret).digest("hex").toUpperCase();
 }
 
-export async function temuCall<T = any>(c: TemuCreds, type: string, params: Record<string, unknown>): Promise<T> {
+const SLOW_DOWN = 4000004; // 초당 20번을 넘김
+export async function temuCall<T = any>(c: TemuCreds, type: string, params: Record<string, unknown>, tries = 3): Promise<T> {
   const body: Record<string, unknown> = {
     ...params, type, app_key: c.appKey, access_token: c.accessToken, data_type: "JSON",
     timestamp: Math.floor(Date.now() / 1000),
@@ -27,6 +28,10 @@ export async function temuCall<T = any>(c: TemuCreds, type: string, params: Reco
     signal: AbortSignal.timeout(30_000),
   });
   const json = await res.json().catch(() => null);
+  if (json?.errorCode === SLOW_DOWN && tries) {
+    await new Promise((ok) => setTimeout(ok, 1100));
+    return temuCall(c, type, params, tries - 1);
+  }
   if (!json?.success) throw new TemuError(json?.errorCode ?? res.status, json?.errorMsg ?? "응답을 읽지 못했어요");
   return json.result as T;
 }
@@ -138,7 +143,7 @@ export async function carrierId(c: TemuCreds, carrierName: string): Promise<numb
 
 /** 송장 한 건을 테무 주문에 등록(자체 배송). */
 export async function confirmShipment(c: TemuCreds, o: {
-  parentOrderSn: string; orderSn: string; goodsId: string; skuId: string; quantity: number; carrier: string; trackingNumber: string;
+  parentOrderSn: string; orderSn: string; goodsId: string; skuId: string; quantity: number; carrier: string; trackingNumber: string; retry?: boolean;
 }) {
   await temuCall(c, "bg.logistics.shipment.v2.confirm", {
     sendType: 0,
@@ -149,11 +154,21 @@ export async function confirmShipment(c: TemuCreds, o: {
         parentOrderSn: o.parentOrderSn, orderSn: o.orderSn, goodsId: Number(o.goodsId), skuId: Number(o.skuId), quantity: o.quantity,
       }],
     }],
-  });
+  }).catch((e) => { if (!(o.retry && e.code === 120012004)) throw e; }); // 앞선 시도가 이미 들어갔다(The order has been shipped)
 }
 
 // shortcut: parentOrderStatus 3 = 취소(Canceled)로 가정. 실제 계정으로 확인 필요.
 export const TEMU_CANCELED = 3;
+
+/** 아직 안 끝난 취소 신청이 있는 주문번호. 상태 묶음 1 = 처리 대기(문서 41 Return and refund guide). */
+export async function fetchCancelRequests(c: TemuCreds, parentOrderSns: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < parentOrderSns.length; i += 50) {
+    const r = await temuCall<{ data?: any[] }>(c, "bg.aftersales.cancel.list.get", { pageNo: 1, pageSize: 100, afterSalesStatusGroup: 1, parentOrderSnList: parentOrderSns.slice(i, i + 50) });
+    for (const d of r?.data ?? []) for (const a of d.afterSalesInfoList ?? []) out.add(a.orderSn);
+  }
+  return out;
+}
 
 /** 부모 주문번호별 현재 상태. */
 export async function fetchOrderStatuses(c: TemuCreds, parentOrderSns: string[]): Promise<Map<string, number>> {

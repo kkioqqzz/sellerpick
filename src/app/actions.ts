@@ -31,7 +31,7 @@ import { FIELDS, FORMATS, type Field, type SheetFormat } from "@/lib/order-sheet
 import { PasswordNeeded } from "@/lib/office-crypto";
 import { CONNECT_TYPES, createSupplier, rotateLink, setShipFee, setSupplierMail, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  applyTrackingFile, cancelOrder, delayOrder, dropClaim, finishClaim, openClaim, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  applyTrackingFile, cancelOrder, clearAlert, delayOrder, dropClaim, finishClaim, openClaim, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
   setSheetTemplate, submitTracking, syncOrders, templateFromFile,
 } from "@/lib/orders";
 import {
@@ -601,6 +601,10 @@ export async function sheetColumnsAction(supplierId: string, f: FormData) {
   });
 }
 
+export async function clearAlertAction(poId: string) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await clearAlert(s.id, poId); return "/orders"; });
+}
 export async function cancelOrderAction(orderId: string) {
   const s = await requireSeller();
   await attempt("/orders", async () => { await cancelOrder(s.id, orderId, "셀러가 취소함"); return "/orders?canceled=1"; });

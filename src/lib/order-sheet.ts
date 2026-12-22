@@ -267,7 +267,7 @@ export function normalizeCarrier(name: string): string | null {
 
 /** 전화번호를 숫자만 남기고, 엑셀이 지운 앞자리 0 을 붙인다(1012345678 → 01012345678). */
 export const normPhone = (p: string) => {
-  const d = p.replace(/\D/g, "");
+  const d = p.replace(/\D/g, "").replace(/^820?(?=[1-9]\d{7,10}$)/, "0"); // +82 10-… → 010…
   return /^1\d{8,9}$/.test(d) ? `0${d}` : d;
 };
 

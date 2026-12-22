@@ -10,7 +10,7 @@ import { playautoMall } from "./markets-more";
 import { automationOf, autoOrderCandidates, autoPay } from "./automation";
 import { dueSlot } from "./schedule";
 import { CARRIERS } from "./carriers";
-import { DELAY_REASONS, kstDate } from "./market-base";
+import { DELAY_REASONS, krPhone, kstDate } from "./market-base";
 import { sendDigest } from "./digest";
 import { syncMalls } from "./wholesale";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, readBook, templateFrom, toTsv, type SheetRow, type Template } from "./order-sheet";
@@ -115,38 +115,97 @@ export async function syncOrders(sellerId: string, plan: PlanId): Promise<number
   let added = 0;
   const errors: string[] = [];
   for (const m of markets) {
-    try {
-      added += await pullOrders(sellerId, m, markets.map((x) => x.platform));
-      await syncCancellations(sellerId, m);
-      await syncClaims(sellerId, m);
-      await withSeller(sellerId, (tx) => tx`
-        update store_connections set last_sync_at = now(), last_sync_error = null where platform = ${m.platform}`);
-    } catch (e) {
-      const msg = (e as Error).message.slice(0, 300);
-      errors.push(msg);
-      await withSeller(sellerId, (tx) => tx`update store_connections set last_sync_error = ${msg} where platform = ${m.platform}`);
-    }
+    const since = await pullSince(sellerId, m.platform), problems: string[] = [];
+    // 한 단계가 막혀도 나머지는 한다. 주문 수집이 안 되는 동안에도 취소는 반영돼야 공급처가 헛걸음하지 않는다.
+    const step = async (fn: () => Promise<unknown>) => { try { await fn(); return true; } catch (e) { problems.push((e as Error).message); return false; } };
+    const pulled = await step(async () => {
+      const r = await pullOrders(sellerId, m, markets.map((x) => x.platform), since);
+      added += r.added;
+      if (r.warn) problems.push(r.warn);
+    });
+    await step(() => syncCancellations(sellerId, m));
+    await step(() => syncClaims(sellerId, m, since));
+    await step(() => retryPushes(sellerId, m.platform));
+    const msg = [...new Set(problems)].join(" / ").slice(0, 300) || null;
+    if (!pulled) errors.push(problems[0].slice(0, 300));
+    await withSeller(sellerId, (tx) => tx`
+      update store_connections set last_sync_at = case when ${pulled} then now() else last_sync_at end, last_sync_error = ${msg} where platform = ${m.platform}`);
   }
-  if (added) await runAutoOrder(sellerId, plan);
+  await runAutoOrder(sellerId, plan); // 새 주문이 없어도 돌린다. 요청이 풀렸거나 앞 실행이 끊겨 남은 주문이 있을 수 있다
   if (errors.length && errors.length === markets.length) throw new Error(errors.join(" / "));
   return added;
 }
 
-async function pullOrders(sellerId: string, m: MarketCreds, live: Platform[]) {
+/** 어디부터 다시 볼지. 보통 3일, 수집이 오래 멈췄으면 마지막 성공 하루 전부터. 11번가는 한 번에 7일까지만 볼 수 있다. */
+async function pullSince(sellerId: string, platform: Platform) {
+  const [c] = await withSeller(sellerId, (tx) => tx`select last_sync_at from store_connections where platform = ${platform}`);
+  const gap = c?.last_sync_at ? (Date.now() - +c.last_sync_at) / 864e5 + 1 : 0, min = platform === "temu" || platform === "playauto" ? 14 : 3;
+  return new Date(Date.now() - Math.min(Math.max(min, gap), platform === "elevenst" ? 6 : 28) * 864e5);
+}
+
+async function pullOrders(sellerId: string, m: MarketCreds, live: Platform[], since: Date) {
   const viaPlayauto = m.platform === "playauto";
-  const lines = (await market.fetchNew(m, new Date(Date.now() - (m.platform === "temu" || viaPlayauto ? 14 : 3) * 864e5)))
+  const known = new Map((await withSeller(sellerId, (tx) => tx`
+    select temu_order_sn as sn, quantity from orders where platform = ${m.platform} and ordered_at > now() - interval '60 days'`)).map((r) => [r.sn as string, r.quantity as number]));
+  const lines = (await market.fetchNew(m, since, known))
     .filter((l) => !viaPlayauto || !live.includes(playautoMall(String(l.ref.mall))!));
   // 같은 주문이 플레이오토와 직접 연결(또는 엑셀) 양쪽으로 들어와 두 번 발주되는 것을 막는다.
   const seen = new Set((lines.length ? await withSeller(sellerId, (tx) => tx`
     select distinct temu_parent_order_sn as sn from orders
     where (platform = 'playauto') <> ${viaPlayauto} and temu_parent_order_sn = any(${lines.map((l) => l.parentOrderSn)}::text[])`) : []).map((r) => r.sn));
-  let added = 0;
+  let added = 0, noAddress = 0;
   for (const l of lines) {
+    const had = known.get(l.orderSn);
+    if (had != null) { if (l.quantity < had) await shrinkOrder(sellerId, m.platform, l.orderSn, l.quantity); continue; }
     if (seen.has(l.parentOrderSn)) continue;
-    added += await withSeller(sellerId, (tx) => insertOrder(tx, sellerId, m.platform, { ...l, productId: null, isTest: false }));
+    // 주소가 아직 안 온 주문을 받아 두면 빈 주소로 발주된다. 다음 수집 때 다시 보고, 한 시간이 넘으면 알린다.
+    if (!l.recipient.address) { if (Date.now() - +l.orderedAt > 36e5) noAddress++; continue; }
+    const recipient = { ...l.recipient, phone: krPhone(l.recipient.phone) };
+    added += await withSeller(sellerId, (tx) => insertOrder(tx, sellerId, m.platform, { ...l, recipient, productId: null, isTest: false }));
   }
-  return added;
+  return { added, warn: noAddress ? `${PLATFORM_NAMES[m.platform]}에서 받는 분 주소가 안 오는 주문이 ${noAddress}건 있어요. 판매처에서 확인해 주세요` : null };
 }
+
+/** 고객이 일부만 취소해 수량이 줄었다. 아직 안 넘긴 발주는 고치고, 이미 넘긴 발주는 공급처에 알린다. */
+async function shrinkOrder(sellerId: string, platform: Platform, orderSn: string, qty: number) {
+  const told = await withSeller(sellerId, async (tx) => {
+    const [o] = await tx`select id, quantity, goods_name from orders where platform = ${platform} and temu_order_sn = ${orderSn} and status <> 'canceled' and quantity > ${qty} for update`;
+    if (!o) return;
+    const [po] = await tx`select id, status, sheet_sent_at, payout_id from purchase_orders where order_id = ${o.id} for update`;
+    // 취소가 끝나 수량이 정해졌으니 열려 있던 취소 요청도 닫고 나머지를 진행한다.
+    await tx`
+      update orders set quantity = ${qty}, sale_krw = round(sale_krw::numeric * ${qty} / quantity), fee_krw = round(fee_krw::numeric * ${qty} / quantity),
+        claim_at = case when claim_kind = 'cancel' and claim_done_at is null then null else claim_at end where id = ${o.id}`;
+    if (po?.status !== "sent") return;
+    if (!po.sheet_sent_at && !po.payout_id) await tx`update purchase_orders set cost_krw = round((cost_krw - ship_krw)::numeric * ${qty} / ${o.quantity}) + ship_krw where id = ${po.id}`;
+    else return { id: po.id as string, msg: `${orderSn} ${o.goods_name}: 수량이 ${o.quantity}개에서 ${qty}개로 줄었어요` };
+  });
+  if (told) await tellSupplier(sellerId, told.id, told.msg);
+}
+
+/**
+ * 이미 넘긴 발주가 바뀌었다고 공급처에 알린다. 메일 주소가 있으면 메일로 보내고, 없거나 못 보냈거나 도매몰이면
+ * 셀러가 직접 알리도록 주문 화면과 할 일 메일에 띄운다.
+ */
+async function tellSupplier(sellerId: string, poId: string, msg: string) {
+  const [s] = await withSeller(sellerId, (tx) => tx`
+    select s.name, s.contact_email, po.mall_order_no, po.mall_sending_at from purchase_orders po join suppliers s on s.id = po.supplier_id where po.id = ${poId}`);
+  const mall = s.mall_order_no || s.mall_sending_at;
+  let sent = false;
+  if (s.contact_email && !mall) {
+    const seller = await sellerOf(sellerId);
+    sent = await sendMail({
+      to: s.contact_email, replyTo: seller.email, subject: `[셀러픽] ${seller.name} 발주 변경 (${today()})`,
+      text: `${s.name} 담당자님, 보내 드린 발주가 바뀌었어요.\n\n${msg}\n\n이미 보내셨다면 이 메일에 답장해 주세요.`,
+    }).catch((e) => { console.error("발주 변경 메일 실패", (e as Error).message); return false; });
+  }
+  if (!sent) await withSeller(sellerId, (tx) => tx`
+    update purchase_orders set alert = ${mall ? `${msg}. 도매몰${s.mall_order_no ? ` 주문 ${s.mall_order_no}` : ""}도 바꿔 주세요` : msg} where id = ${poId}`);
+}
+
+export const listAlerts = (sellerId: string) => withSeller(sellerId, (tx) => tx<{ id: string; alert: string; supplier: string }[]>`
+  select po.id, po.alert, s.name as supplier from purchase_orders po join suppliers s on s.id = po.supplier_id where po.alert is not null order by po.sent_at`);
+export const clearAlert = (sellerId: string, poId: string) => withSeller(sellerId, (tx) => tx`update purchase_orders set alert = null where id = ${poId}`);
 
 /** 연결 전에도 흐름을 끝까지 볼 수 있게 가짜 주문을 만든다. 송장도 테무로 보내지 않는다. */
 export async function createTestOrder(sellerId: string, plan: PlanId = "free") {
@@ -165,15 +224,16 @@ export async function createTestOrder(sellerId: string, plan: PlanId = "free") {
 
 /**
  * 승인 단계 없이 공급처가 정해진 새 주문은 바로 발주로 넘긴다. 셀러는 공급처별 발주서만 받아 보내면 된다.
- * 자동 발주(믿고 맡기기) 공급처는 메일 공급처면 발주서 메일까지 보낸다.
+ * 자동 발주(믿고 맡기기) 공급처가 메일 공급처면 발주서 메일까지 보낸다.
  */
 export async function runAutoOrder(sellerId: string, plan: PlanId) {
   const auto = await autoOrderCandidates(sellerId, plan);
-  let sent = auto.length ? (await approveOrders(sellerId, plan, auto, true)).sent : 0;
+  let sent = auto.length ? (await approveOrders(sellerId, plan, auto)).sent : 0;
   if (!hasFeature(plan, "approvalOrder")) return sent;
   const rest = await withSeller(sellerId, (tx) => tx`
     select o.id from orders o join products p on p.id = o.product_id where o.status = 'new' and p.supplier_id is not null and not ${claimOpen(tx)}`);
   if (rest.length) sent += (await approveOrders(sellerId, plan, rest.map((r) => r.id as string))).sent;
+  await mailAuto(sellerId, plan);
   return sent;
 }
 
@@ -181,7 +241,7 @@ export async function runAutoOrder(sellerId: string, plan: PlanId) {
  * 승인한 주문을 공급사에 발주한다. 발주는 주문당 하나(order_id 유일)라 두 번 눌러도 한 번만 나간다.
  * 공급사가 정해지지 않은 상품은 건너뛰고 알려 준다.
  */
-export async function approveOrders(sellerId: string, plan: PlanId, orderIds: string[], notify = false) {
+export async function approveOrders(sellerId: string, plan: PlanId, orderIds: string[]) {
   if (!hasFeature(plan, "approvalOrder")) throw new Error("발주는 스탠다드 요금제부터 쓸 수 있어요");
   const sent: string[] = [], skipped: string[] = [];
   await withSeller(sellerId, async (tx) => {
@@ -202,10 +262,7 @@ export async function approveOrders(sellerId: string, plan: PlanId, orderIds: st
       if (r.count) sent.push(o.id);
     }
   });
-  if (sent.length) {
-    await autoPay(sellerId, plan, sent);
-    if (notify) await notifyEmailSuppliers(sellerId, sent).catch((e) => console.error("발주 메일 실패", e));
-  }
+  if (sent.length) await autoPay(sellerId, plan, sent);
   return { sent: sent.length, skipped };
 }
 
@@ -229,11 +286,13 @@ async function templateOf(sellerId: string, supplierId: string) {
 
 /** 발주서에 담을 발주: onlyNew 면 아직 안 보낸 것만(같은 주문을 두 번 보내 중복 발송되는 걸 막는다). 담은 발주는 보낸 것으로 표시한다. */
 async function sheetRows(sellerId: string, supplierId: string, opts: { poIds?: string[]; onlyNew?: boolean }, sender: { name: string; phone: string }) {
-  const rows = (await openPurchaseOrders(sellerId, supplierId, opts.poIds))
+  let rows = (await openPurchaseOrders(sellerId, supplierId, opts.poIds))
     .filter((r) => r.status === "sent" && !r.claim_open && (!opts.onlyNew || !r.sheet_sent_at));
-  if (rows.length) await withSeller(sellerId, (tx) => tx`
-    update purchase_orders set sheet_sent_at = coalesce(sheet_sent_at, now()) where id = any(${rows.map((r) => r.id)}::uuid[])`);
-  const newIds = rows.filter((r) => !r.sheet_sent_at).map((r) => r.id);
+  const fresh = rows.filter((r) => !r.sheet_sent_at).map((r) => r.id);
+  // 버튼과 정기 실행이 겹쳐도 새 발주는 먼저 찍은 한쪽에만 담긴다.
+  const newIds = fresh.length ? (await withSeller(sellerId, (tx) => tx`
+    update purchase_orders set sheet_sent_at = now() where id = any(${fresh}::uuid[]) and status = 'sent' and sheet_sent_at is null returning id`)).map((r) => r.id as string) : [];
+  if (opts.onlyNew) rows = rows.filter((r) => newIds.includes(r.id));
   return { newIds, rows: rows.map((r): SheetRow => ({
     orderNo: r.temu_order_sn, orderDate: new Date(r.ordered_at).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }),
     code: r.supplier_code, goods: r.goods_name, option: r.spec, qty: r.quantity, cost: r.cost_krw - r.ship_krw,
@@ -306,7 +365,11 @@ export async function mailSheet(sellerId: string, supplierId: string, poIds?: st
   if (!g.contact_email) throw new Error("공급처 메일 주소가 없어요. 공급처 화면에서 넣어 주세요");
   if (!process.env.SMTP_URL) throw new Error("메일 보내기가 아직 설정되지 않았어요. 엑셀 받기로 보내 주세요");
   let sheet = await purchaseSheet(sellerId, supplierId, { poIds, onlyNew: true });
-  if (!sheet.count && !poIds) sheet = await purchaseSheet(sellerId, supplierId);
+  if (!sheet.count && !poIds) {
+    const [last] = await withSeller(sellerId, (tx) => tx`select 1 from purchase_orders where supplier_id = ${supplierId} and status = 'sent' and sheet_sent_at > now() - interval '1 minute'`);
+    if (last) throw new Error("방금 보냈어요. 다시 보내려면 잠시 뒤에 눌러 주세요"); // 버튼을 두 번 눌러 같은 발주서가 두 번 가는 것을 막는다
+    sheet = await purchaseSheet(sellerId, supplierId);
+  }
   if (!sheet.count) throw new Error("보낼 발주가 없어요");
   try { await sendMail({
     to: g.contact_email, replyTo: seller.email, // 공급처가 답장한 송장 파일은 셀러가 받는다
@@ -364,6 +427,7 @@ export async function applyTrackingFile(sellerId: string, buf: Buffer, filename:
     }
   }
   let done = 0, same = 0;
+  const saved: string[] = [];
   const problems: TrackingProblem[] = [];
   for (const l of lines) {
     const label = l.orderNo || `${l.name} ${l.phone}`;
@@ -377,23 +441,28 @@ export async function applyTrackingFile(sellerId: string, buf: Buffer, filename:
     }
     if (!po) { fail(l.orderNo ? "셀러픽에 없는 주문번호" : "받는분·연락처가 맞는 발주가 없음"); continue; }
     if (po.tracking_number === l.tracking) { same++; continue; }
+    if (saved.includes(po.id)) { fail("이 주문에 송장이 두 개예요. 먼저 나온 송장만 넣었어요"); continue; }
     if (po.status === "pushed") { fail("이미 판매처에 다른 송장으로 등록됨"); continue; }
     if (!l.carrier) { fail(l.carrierRaw ? `모르는 택배사 '${l.carrierRaw}'` : "택배사 칸이 비어 있음"); continue; }
-    try { await submitTracking(sellerId, po.id, l.carrier, l.tracking, supplierId); done++; }
+    try { await saveTracking(sellerId, po.id, l.carrier, l.tracking, supplierId); saved.push(po.id); po.tracking_number = l.tracking; done++; }
     catch (e) { fail((e as Error).message); }
   }
+  // 송장을 모두 적은 뒤에 등록한다. 한 상자에 담은 묶음 주문을 같은 송장으로 한 번에 올리려면 짝을 알아야 한다.
+  for (const id of saved) await pushTracking(sellerId, id).catch(() => {});
   return { done, same, problems };
 }
 
-async function notifyEmailSuppliers(sellerId: string, orderIds: string[]) {
-  if (!process.env.SMTP_URL) return;
+/** 자동 발주: 믿고 맡긴 메일 공급처에 새 발주를 바로 보낸다. 메일이 실패하면 두 시간 동안 다음 실행 때마다 다시 보낸다. */
+async function mailAuto(sellerId: string, plan: PlanId) {
+  if (!process.env.SMTP_URL || !hasFeature(plan, "autoOrder")) return;
   const groups = await withSeller(sellerId, (tx) => tx`
     select s.id, array_agg(po.id) as po_ids
-    from purchase_orders po join suppliers s on s.id = po.supplier_id left join automation_settings a on true
-    where po.order_id = any(${orderIds}::uuid[]) and s.connect_type = 'email' and s.contact_email is not null
+    from purchase_orders po join orders o on o.id = po.order_id join suppliers s on s.id = po.supplier_id join automation_settings a on a.auto_order
+    where po.status = 'sent' and po.sheet_sent_at is null and po.sent_at > now() - interval '2 hours' and not ${claimOpen(tx)}
+      and s.trusted and s.connect_type = 'email' and s.contact_email is not null
       and cardinality(coalesce(s.order_times, a.order_times, '{}')) = 0 -- 시각을 정한 공급처는 sendScheduled 가 보낸다
     group by s.id`);
-  for (const g of groups) await mailSheet(sellerId, g.id, g.po_ids);
+  for (const g of groups) await mailSheet(sellerId, g.id, g.po_ids).catch((e) => console.error("발주 메일 실패", (e as Error).message));
 }
 
 /**
@@ -433,15 +502,29 @@ export async function markManual(sellerId: string, orderId: string) {
  * 입력하자마자 판매처 등록을 시도한다.
  */
 export async function submitTracking(sellerId: string, poId: string, carrier: string, tracking: string, supplierId?: string) {
+  await saveTracking(sellerId, poId, carrier, tracking, supplierId);
+  await pushTracking(sellerId, poId).catch(() => {}); // 실패는 push_failed 로 남고 retryPushes 가 다시 해 본다
+}
+
+async function saveTracking(sellerId: string, poId: string, carrier: string, tracking: string, supplierId?: string) {
   const num = tracking.replace(/[\s-]/g, "");
   if (!CARRIERS.includes(carrier)) throw new Error("택배사를 골라 주세요");
   if (!/^[0-9A-Za-z]{8,20}$/.test(num)) throw new Error("송장번호를 확인해 주세요 (숫자·영문 8~20자)");
   const r = await withSeller(sellerId, (tx) => tx`
-    update purchase_orders set status = 'shipped', carrier = ${carrier}, tracking_number = ${num}, shipped_at = now(), push_error = null
+    update purchase_orders set status = 'shipped', carrier = ${carrier}, tracking_number = ${num}, shipped_at = now(), push_error = null, push_tries = 0
     where id = ${poId} and status in ('sent', 'shipped', 'push_failed')
       and (${supplierId ?? null}::uuid is null or supplier_id = ${supplierId ?? null}::uuid)`);
   if (!r.count) throw new Error("이미 판매처에 등록된 송장이거나 없는 발주예요");
-  await pushTracking(sellerId, poId).catch(() => {}); // 실패는 push_failed 로 남아 셀러 화면에서 다시 시도
+}
+
+/** 판매처 등록이 안 된 송장을 10분, 30분, 1시간 반, 4시간 반, 13시간 반 뒤에 다시 등록해 본다. 그래도 안 되면 셀러가 본다. */
+async function retryPushes(sellerId: string, platform: Platform) {
+  const due = await withSeller(sellerId, (tx) => tx`
+    update purchase_orders po set push_tries = push_tries + 1 from orders o
+    where o.id = po.order_id and o.platform = ${platform} and not o.is_test and not ${claimOpen(tx)} and po.status in ('shipped', 'push_failed')
+      and po.push_tries < 5 and po.shipped_at < now() - interval '10 minutes' * power(3, po.push_tries)
+    returning po.id`);
+  for (const r of due) await pushTracking(sellerId, r.id).catch(() => {});
 }
 
 /** 송장을 그 주문의 판매처에 등록. 테스트 주문은 실제 호출 없이 등록됨으로 표시한다. */
@@ -449,21 +532,26 @@ export async function pushTracking(sellerId: string, poId: string) {
   const [x] = await withSeller(sellerId, (tx) => tx`
       update purchase_orders po set push_error = null from orders o
       where po.id = ${poId} and o.id = po.order_id and po.status in ('shipped', 'push_failed')
-      returning po.carrier, po.tracking_number, o.platform, o.market_ref, o.temu_parent_order_sn, o.temu_order_sn,
+      returning po.status, po.carrier, po.tracking_number, po.push_tries, o.platform, o.market_ref, o.temu_parent_order_sn, o.temu_order_sn,
         o.temu_goods_id, o.temu_sku_id, o.quantity, o.is_test`);
   if (!x) throw new Error("송장을 받은 발주만 판매처에 등록할 수 있어요");
   if (x.platform === "file" && !x.is_test) return; // 엑셀로 넣은 주문은 송장 파일로 내보낼 때 끝난다
   try {
     const m = x.is_test ? null : (await liveMarkets(sellerId)).find((m) => m.platform === x.platform);
     if (!m && !x.is_test) throw new Error(`${PLATFORM_NAMES[x.platform as Platform]} 연결이 꺼져 있어요. 설정에서 연결한 뒤 다시 등록해 주세요`);
+    const box = x.market_ref.shipmentBoxId; // 쿠팡 묶음배송
+    const mates = m && box ? await withSeller(sellerId, (tx) => tx`
+      select o.market_ref from purchase_orders po join orders o on o.id = po.order_id
+      where o.platform = ${x.platform} and o.market_ref->>'shipmentBoxId' = ${String(box)} and po.id <> ${poId}
+        and po.tracking_number = ${x.tracking_number} and po.status in ('shipped', 'push_failed', 'pushed')`) : [];
     if (m) await market.ship(m, {
       parentOrderSn: x.temu_parent_order_sn, orderSn: x.temu_order_sn, goodsId: x.temu_goods_id, skuId: x.temu_sku_id,
-      quantity: x.quantity, carrier: x.carrier, trackingNumber: x.tracking_number, ref: x.market_ref,
+      quantity: x.quantity, carrier: x.carrier, trackingNumber: x.tracking_number, ref: x.market_ref, retry: x.status === "push_failed" || x.push_tries > 0, mates: mates.map((r) => r.market_ref),
     });
-    await withSeller(sellerId, (tx) => tx`update purchase_orders set status = 'pushed', pushed_at = now() where id = ${poId}`);
+    await withSeller(sellerId, (tx) => tx`update purchase_orders set status = 'pushed', pushed_at = now() where id = ${poId} and tracking_number = ${x.tracking_number}`); // 그새 송장을 고쳤으면 고친 것으로 다시 등록해야 한다
   } catch (e) {
     await withSeller(sellerId, (tx) => tx`
-      update purchase_orders set status = 'push_failed', push_error = ${(e as Error).message.slice(0, 500)} where id = ${poId}`);
+      update purchase_orders set status = 'push_failed', push_error = ${(e as Error).message.slice(0, 500)} where id = ${poId} and status <> 'pushed' and tracking_number = ${x.tracking_number}`);
     throw e;
   }
 }
@@ -498,8 +586,8 @@ export async function markPaid(sellerId: string, supplierId: string, memo: strin
  * 이미 보낸 발주는 반품으로 처리해야 해서 여기서 막는다.
  */
 export async function cancelOrder(sellerId: string, orderId: string, reason: string) {
-  await withSeller(sellerId, async (tx) => {
-    const [o] = await tx`select id, status, platform, temu_parent_order_sn from orders where id = ${orderId} for update`;
+  const told = await withSeller(sellerId, async (tx) => {
+    const [o] = await tx`select id, status, platform, temu_parent_order_sn, temu_order_sn, goods_name, is_test from orders where id = ${orderId} for update`;
     if (!o || o.status === "canceled") return;
     const [po] = await tx`select * from purchase_orders where order_id = ${orderId} for update`;
     if (po && !["sent", "canceled"].includes(po.status)) throw new Error("공급사가 이미 보낸 주문이에요. 반품으로 처리해 주세요");
@@ -515,27 +603,33 @@ export async function cancelOrder(sellerId: string, orderId: string, reason: str
       if (po.payout_id) await tx`
         insert into supplier_claims (seller_id, supplier_id, po_id, amount_krw)
         values (${sellerId}, ${po.supplier_id}, ${po.id}, ${po.cost_krw - (rest ? po.ship_krw : 0)}) on conflict (po_id) do nothing`;
+      if (po.sheet_sent_at && !o.is_test) return { id: po.id as string, msg: `${o.temu_order_sn} ${o.goods_name}: 취소된 주문이에요. 보내지 마세요` };
     }
   });
+  if (told) await tellSupplier(sellerId, told.id, told.msg);
 }
+
+/** 공급사가 아직 안 보낸 판매처 주문. */
+const unshipped = async (sellerId: string, platform: Platform) => (await withSeller(sellerId, (tx) => tx`
+  select o.id, o.temu_order_sn, o.temu_parent_order_sn, o.market_ref from orders o left join purchase_orders po on po.order_id = o.id
+  where not o.is_test and o.platform = ${platform} and (o.status = 'new' or (o.status = 'ordered' and po.status = 'sent'))`))
+  .map((o) => ({ id: o.id as string, orderSn: o.temu_order_sn as string, parentOrderSn: o.temu_parent_order_sn as string, ref: o.market_ref }));
 
 /** 판매처에서 취소된 주문을 찾아 반영한다(공급사가 아직 안 보낸 것만 확인). */
 async function syncCancellations(sellerId: string, m: MarketCreds) {
-  const open = await withSeller(sellerId, (tx) => tx`
-    select o.id, o.temu_order_sn, o.temu_parent_order_sn, o.market_ref from orders o left join purchase_orders po on po.order_id = o.id
-    where not o.is_test and o.platform = ${m.platform} and (o.status = 'new' or (o.status = 'ordered' and po.status = 'sent'))`);
+  const open = await unshipped(sellerId, m.platform);
   if (!open.length) return;
-  const gone = await market.canceled(m, open.map((o) => ({ orderSn: o.temu_order_sn, parentOrderSn: o.temu_parent_order_sn, ref: o.market_ref })));
+  const gone = await market.canceled(m, open);
   for (const o of open) {
-    if (gone.has(o.temu_order_sn)) {
+    if (gone.has(o.orderSn)) {
       await cancelOrder(sellerId, o.id, `${PLATFORM_NAMES[m.platform]}에서 취소됨`).catch((e) => console.error("취소 반영 실패", o.id, e));
     }
   }
 }
 
 /** 판매처에 들어온 취소·반품·교환 요청을 표시한다. 요청이 열려 있는 동안은 발주를 내보내지 않는다. 승인·환불은 셀러가 판매처에서 한다. */
-async function syncClaims(sellerId: string, m: MarketCreds) {
-  const found = await market.claims(m, new Date(Date.now() - 3 * 864e5));
+async function syncClaims(sellerId: string, m: MarketCreds, since: Date) {
+  const found = await market.claims(m, since, await unshipped(sellerId, m.platform));
   if (found.length) await withSeller(sellerId, async (tx) => {
     for (const c of found) {
       const mine = tx`platform = ${m.platform} and temu_order_sn = ${c.orderSn} and status <> 'canceled'`;

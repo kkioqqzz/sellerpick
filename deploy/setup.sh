@@ -63,7 +63,7 @@ printf 'silent\nshow-error\nfail\noutput = /dev/null\nrequest = POST\nheader = "
 cat > /etc/cron.d/sellerpick <<CRON
 SHELL=/bin/bash
 # 서버 시각은 UTC. 한국 시각 새벽 4시 정리, 3시 30분 백업
-*/10 * * * * root curl -K $PWD/.env.cron http://127.0.0.1:3000/api/cron/sync-orders 2>&1 | logger -t sellerpick
+*/5 * * * * root curl -K $PWD/.env.cron http://127.0.0.1:3000/api/cron/sync-orders 2>&1 | logger -t sellerpick
 0 19 * * * root curl -K $PWD/.env.cron http://127.0.0.1:3000/api/cron/daily 2>&1 | logger -t sellerpick
 # shortcut: 백업이 같은 서버에 7일치만 있다. 셀러를 받기 전에 서버 자동 스냅숏도 켤 것.
 30 18 * * * root umask 077; su postgres -c "pg_dump -Fc sellerpick" > $PWD/backups/\$(date +\%u).dump 2> >(logger -t sellerpick)

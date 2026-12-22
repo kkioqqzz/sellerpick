@@ -59,7 +59,8 @@ describe("쿠팡", () => {
     };
     const calls = fakeMarket([
       [/GET .*ordersheets\?.*status=ACCEPT/, () => ({ code: 200, data: [sheet] })],
-      [/GET .*ordersheets\?.*status=INSTRUCT/, () => ({ code: 200, data: [] })],
+      [/GET .*ordersheets\?.*status=INSTRUCT/, () => ({ code: 200, data: [sheet] })],
+      [/returnRequests/, () => ({ code: 200, data: [] })],
       [/PATCH .*acknowledgement/, () => ({ code: 200, data: { responseCode: 0 } })],
       [/GET .*ordersheets\/111/, () => ({ code: 200, data: sheet })],
       [/POST .*orders\/invoices/, () => ({ code: 200, data: { responseCode: 0, responseList: [{ shipmentBoxId: 111, succeed: true }] } })],
@@ -85,11 +86,12 @@ describe("쿠팡", () => {
   it("쿠팡에서 다 취소된 항목은 취소로 반영하고, 송장 실패는 이유를 남긴다", async () => {
     const { s, pid } = await sellerWith("mk-cp2@test.kr", "coupang", { vendorId: "A2", accessKey: "ak", secretKey: "sk" });
     const item = { vendorItemId: 1, sellerProductId: 9, sellerProductName: "컵", shippingCount: 1, cancelCount: 0 };
-    const sheet = (id: number, cancel = 0) => ({ shipmentBoxId: id, orderId: id * 10, orderedAt: "2026-12-17T10:00:00", receiver: {}, orderItems: [{ ...item, cancelCount: cancel }] });
+    const sheet = (id: number, cancel = 0) => ({ shipmentBoxId: id, orderId: id * 10, orderedAt: "2026-12-17T10:00:00", receiver: { addr1: "서울 중구 1" }, orderItems: [{ ...item, cancelCount: cancel }] });
     let canceled = false;
     const calls = fakeMarket([
-      [/ordersheets\?.*status=ACCEPT/, () => ({ data: [sheet(1), sheet(2)] })],
-      [/ordersheets\?/, () => ({ data: [] })],
+      [/ordersheets\?.*status=ACCEPT/, () => ({ data: canceled ? [] : [sheet(1), sheet(2)] })],
+      [/ordersheets\?/, () => ({ data: [sheet(1), sheet(2)] })],
+      [/returnRequests/, () => ({ data: [] })],
       [/acknowledgement/, () => ({ data: {} })],
       [/ordersheets\/1$/, () => ({ data: sheet(1, canceled ? 1 : 0) })],
       [/ordersheets\/2$/, () => ({ data: sheet(2) })],
@@ -153,8 +155,8 @@ describe("네이버 스마트스토어", () => {
     await withSeller(s, (tx) => tx`
       insert into store_connections (seller_id, platform, creds_enc, test_mode) values (${s}, 'coupang', ${encrypt(JSON.stringify({ vendorId: "A3", accessKey: "a", secretKey: "b" }))}, false)`);
     fakeMarket([
-      [/ordersheets\?.*status=ACCEPT/, () => ({ data: [{ shipmentBoxId: 5, orderId: 50, receiver: {}, orderItems: [{ vendorItemId: 1, sellerProductName: "x", shippingCount: 1 }] }] })],
-      [/ordersheets\?/, () => ({ data: [] })],
+      [/ordersheets\?.*status=INSTRUCT/, () => ({ data: [{ shipmentBoxId: 5, orderId: 50, receiver: { addr1: "서울 중구 1" }, orderItems: [{ vendorItemId: 1, sellerProductName: "x", shippingCount: 1 }] }] })],
+      [/(ordersheets|returnRequests)\?/, () => ({ data: [] })],
       [/acknowledgement/, () => ({ data: {} })],
       [/ordersheets\/5/, () => ({ data: {} })],
     ]); // 네이버 토큰 주소는 404
