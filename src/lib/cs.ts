@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
 import { sql, withSeller } from "./db";
 import { decrypt, sha256 } from "./crypto";
-import { NotEnoughCredits, spend } from "./credits";
-import { CREDIT_COST } from "./plans";
+import { CS_MONTHLY_ANSWERS } from "./plans";
 import { botAnswer, type ShopInfo } from "./cs-bot";
 
 export type CsSettings = ShopInfo & { enabled: boolean; public_slug: string };
@@ -96,12 +95,10 @@ async function botTurn(sellerId: string, convId: string) {
     await tx`insert into cs_messages (seller_id, conversation_id, role, body) values (${sellerId}, ${convId}, ${role}, ${text})`;
     if (handoff) await tx`update cs_conversations set status = 'handoff', handoff_reason = ${handoff}, seller_unread = true, updated_at = now() where id = ${convId}`;
   });
-  try {
-    await withSeller(sellerId, (tx) => spend(tx, sellerId, CREDIT_COST.csAnswer, "AI 상담 답변", convId));
-  } catch (e) {
-    if (e instanceof NotEnoughCredits) return say("bot", HANDOFF_TEXT, "크레딧이 없어 AI가 답하지 못함");
-    throw e;
-  }
+  // AI 답은 크레딧 없이 요금제에 들어 있다. 한 달 한도만 둔다.
+  const [used] = await withSeller(sellerId, (tx) => tx`select count(*)::int as n from cs_messages where role = 'bot'
+    and created_at >= date_trunc('month', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul'`);
+  if (used.n >= CS_MONTHLY_ANSWERS) return say("bot", HANDOFF_TEXT, `이번 달 AI 상담 ${CS_MONTHLY_ANSWERS.toLocaleString("ko-KR")}번을 다 씀`);
   const [shop, history] = await withSeller(sellerId, async (tx) => [
     (await tx<ShopInfo[]>`select * from cs_settings where seller_id = ${sellerId}`)[0],
     await tx<CsMessage[]>`select role, body from cs_messages where conversation_id = ${convId} order by id`,
@@ -112,7 +109,6 @@ async function botTurn(sellerId: string, convId: string) {
     await say("bot", r.handoff ? `${r.answer}\n${HANDOFF_TEXT}` : r.answer, r.handoff ? r.handoffReason || "AI가 넘김" : undefined);
   } catch (e) {
     console.error("상담봇 실패", e);
-    await withSeller(sellerId, (tx) => tx`insert into credit_ledger (seller_id, delta, reason, ref_id) values (${sellerId}, ${CREDIT_COST.csAnswer}, 'AI 상담 실패 환불', ${convId})`);
     await say("bot", HANDOFF_TEXT, "AI 연결 오류");
   }
 }

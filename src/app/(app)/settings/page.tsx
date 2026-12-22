@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
+import { discounted, firstDiscount } from "@/lib/payouts";
 import { PLANS, type PlanId } from "@/lib/plans";
 import { FORMS, PLATFORMS, appReady, type KeyPlatform } from "@/lib/market-base";
 import { deleteAccountAction, saveMarketAction, saveTemuAction } from "../../actions";
@@ -13,6 +14,7 @@ export default async function Settings({ searchParams }: { searchParams: Search 
   const s = await requireSeller();
   const conns = await withSeller(s.id, (tx) => tx`select * from store_connections`);
   const conn = conns.find((c) => c.platform === "temu");
+  const off = await firstDiscount(s.id);
   const testMode = conn?.test_mode ?? true;
   return (
     <>
@@ -46,8 +48,9 @@ export default async function Settings({ searchParams }: { searchParams: Search 
 
       <div className="card" id="plans">
         <h2>요금제</h2>
+        {off > 0 && <div className="note">추천 코드가 적용됐어요. 유료 요금제 첫 결제(한 달)를 {off}% 할인해 드려요.</div>}
         <table>
-          <thead><tr><th>기능</th>{(Object.keys(PLANS) as PlanId[]).map((id) => <th key={id}>{PLANS[id].name}{id === s.plan && " (지금)"}<br />{won(PLANS[id].priceKrw)}</th>)}</tr></thead>
+          <thead><tr><th>기능</th>{(Object.keys(PLANS) as PlanId[]).map((id) => <th key={id}>{PLANS[id].name}{id === s.plan && " (지금)"}<br />{off > 0 && id !== "free" ? <><s className="sub">{won(PLANS[id].priceKrw)}</s><br />{won(discounted(PLANS[id].priceKrw, off))}</> : won(PLANS[id].priceKrw)}</th>)}</tr></thead>
           <tbody>
             {Object.entries(FEATURE_NAMES).map(([f, name]) => (
               <tr key={f}><td>{name}</td>{(Object.keys(PLANS) as PlanId[]).map((id) => (

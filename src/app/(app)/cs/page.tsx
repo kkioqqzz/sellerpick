@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { getCsSettings, listConversations } from "@/lib/cs";
-import { CREDIT_COST } from "@/lib/plans";
+import { CS_MONTHLY_ANSWERS } from "@/lib/plans";
 import { toggleCsAction } from "../../actions";
 import { Flash, Top, type Search } from "@/components/ui";
 import { Toggle } from "@/components/app-frame";
@@ -27,7 +27,7 @@ export default async function Cs({ searchParams }: { searchParams: Search }) {
 
       <div className="panel">
         <form action={toggleCsAction} className="switch-card" style={{ padding: 20 }}>
-          <span className="t"><b>AI 상담 켜기</b><small>고객 문의에 AI가 먼저 답해요. 답 1번에 {CREDIT_COST.csAnswer} 크레딧이에요.</small></span>
+          <span className="t"><b>AI 상담 켜기</b><small>고객 문의에 AI가 먼저 답해요. 크레딧 없이 한 달 {CS_MONTHLY_ANSWERS.toLocaleString("ko-KR")}번까지 답해요.</small></span>
           <Toggle name="enabled" label="AI 상담 켜기" defaultChecked={st.enabled} autoSubmit />
         </form>
         {st.enabled ? (

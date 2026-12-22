@@ -1,6 +1,6 @@
 import { sql, withSeller, type Tx } from "./db";
 import { decrypt } from "./crypto";
-import { grant, spend } from "./credits";
+import { grant, monthlyTopUp, spend } from "./credits";
 import { SHOT_PLACES, addConcept, cleanPhotoIndexes, generateDetailPage, placeShot, referenceConcept, reviseDetailPage, type Detail } from "./detail-page";
 import { publicUrl, savePhotos, toJpeg } from "./photos";
 import { safeFetch } from "./safe-fetch";
@@ -93,7 +93,10 @@ export async function makeShots(sellerId: string, plan: PlanId, id: string): Pro
   const refs = cleanPhotoIndexes(p.detail, p.images.length).slice(0, 3).map((i) => publicUrl(p.images[i]));
   if (!refs.length) throw new Error("연출 컷 기준으로 쓸 깨끗한 사진이 없어요(워터마크·글자 박힌 사진만 있어요).");
   const palette = p.detail.palette;
-  await withSeller(sellerId, (tx) => spend(tx, sellerId, CREDIT_COST.shot * shots.length, "연출 컷", id));
+  await withSeller(sellerId, async (tx) => {
+    await monthlyTopUp(tx, sellerId, plan);
+    await spend(tx, sellerId, CREDIT_COST.shot * shots.length, "연출 컷", id);
+  });
   const results = await Promise.allSettled(shots.map(async (s) => {
     const url = await waitShot((await requestShot(s, palette, refs)).status_url);
     return toJpeg((await safeFetch(url, 20_000_000)).body);
@@ -101,7 +104,7 @@ export async function makeShots(sellerId: string, plan: PlanId, id: string): Pro
   const done = results.flatMap((r, i) => (r.status === "fulfilled" ? [{ shot: shots[i], jpeg: r.value }] : []));
   const failed = shots.length - done.length;
   await withSeller(sellerId, async (tx) => {
-    if (failed) await grant(tx, sellerId, CREDIT_COST.shot * failed, "연출 컷 실패 환불", id);
+    if (failed) await grant(tx, sellerId, CREDIT_COST.shot * failed, "연출 컷 실패 환불", id, "refund");
     if (!done.length) return;
     const paths = await savePhotos(tx, sellerId, done.map((x) => x.jpeg));
     const [row] = await tx<Product[]>`select images, detail from products where id = ${id} for update`;
@@ -119,6 +122,7 @@ export async function generateDetail(sellerId: string, plan: PlanId, id: string)
   const p = await withSeller(sellerId, async (tx) => {
     const [row] = await tx<Product[]>`select * from products where id = ${id} for update`;
     if (!row) throw new Error("상품을 찾을 수 없어요");
+    await monthlyTopUp(tx, sellerId, plan);
     await spend(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성", id);
     return row;
   });
@@ -129,7 +133,7 @@ export async function generateDetail(sellerId: string, plan: PlanId, id: string)
         status = case when status in ('draft', 'upload_failed') then 'generated' else status end, updated_at = now()
       where id = ${id}`);
   } catch (e) {
-    await withSeller(sellerId, (tx) => grant(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성 실패 환불", id));
+    await withSeller(sellerId, (tx) => grant(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성 실패 환불", id, "refund"));
     throw e;
   }
   await rewardInviter(sellerId, "activated");
@@ -137,7 +141,7 @@ export async function generateDetail(sellerId: string, plan: PlanId, id: string)
 
 const input = (p: Product) => ({ title: p.title, priceKrw: p.price_krw, pitch: p.pitch, text: p.source_text, images: p.images });
 
-// shortcut: 말로 고치기는 크레딧 없이 상품당 20번까지. AI 비용이 커지면 크레딧을 받거나 한도를 줄인다.
+// 말로 고치기·레퍼런스 안은 크레딧 없이 상품당 20번까지(Haiku 5.5로 돌려 1번 원가 약 10원). 다시 만들면 새로 센다.
 export const MAX_REVISIONS = 20;
 
 /** 셀러가 말로 고쳐 달라고 한 것을 반영한다. 크레딧은 쓰지 않는다. */

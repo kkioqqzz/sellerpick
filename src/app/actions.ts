@@ -18,6 +18,9 @@ import { importOrders } from "@/lib/order-import";
 import { connectMall, disconnectMall, placeMallOrders, releaseMallOrder, setMallOption, setMallOrderNo } from "@/lib/wholesale";
 import type { Mall } from "@/lib/mall-base";
 import { deleteAccount, requestPasswordReset, resetPassword } from "@/lib/ops";
+import { attempt, int, str, userMessage } from "@/lib/form";
+import { REF_COOKIE } from "@/lib/marketers";
+import { withPayment } from "@/lib/payouts";
 import { applyConcept, type Detail } from "@/lib/detail-page";
 import { readDocText } from "@/lib/doc-text";
 import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
@@ -34,31 +37,6 @@ import {
   uploadToTemu, type ProductFields,
 } from "@/lib/products";
 
-// 한국어로 쓴 오류(우리가 셀러에게 보여 주려고 만든 것)만 그대로 보여 주고, 나머지는 기록만 한다.
-function userMessage(e: unknown) {
-  const msg = e instanceof Error ? e.message : "";
-  if (/[가-힣]/.test(msg)) return msg;
-  console.error(e);
-  return "문제가 생겼어요. 잠시 후 다시 해 주세요.";
-}
-
-async function attempt(failTo: string | ((e: unknown) => string), fn: () => Promise<string>) {
-  let to: string;
-  try {
-    to = await fn();
-  } catch (e) {
-    const back = typeof failTo === "string" ? failTo : failTo(e);
-    const [path, hash] = back.split("#");
-    redirect(`${path}${path.includes("?") ? "&" : "?"}error=${encodeURIComponent(userMessage(e))}${hash ? `#${hash}` : ""}`);
-  }
-  redirect(to);
-}
-
-const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-const int = (f: FormData, k: string) => {
-  const v = str(f, k).replace(/[^\d]/g, "");
-  return v ? Math.min(Number(v), 1_000_000_000) : null;
-};
 const lines = (f: FormData, k: string) => str(f, k).split("\n").map((s) => s.trim()).filter(Boolean);
 
 export async function signUpAction(f: FormData) {
@@ -68,7 +46,9 @@ export async function signUpAction(f: FormData) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("이메일을 확인해 주세요");
     if (pw.length < 8) throw new Error("비밀번호는 8자 이상이에요");
     if (!name) throw new Error("상호나 이름을 적어 주세요");
-    await startSession(await signUp(email, pw, name, str(f, "invite")));
+    const jar = await cookies();
+    await startSession(await signUp(email, pw, name, str(f, "invite"), jar.get(REF_COOKIE)?.value));
+    jar.delete(REF_COOKIE);
     return "/";
   });
 }
@@ -586,14 +566,14 @@ export async function resolveClaimAction(supplierId: string, claimId: string, mo
 export async function adminCreditsAction(sellerId: string, f: FormData) {
   await requireAdmin();
   await attempt("/admin", async () => {
-    await adminGrantCredits(sellerId, Number(str(f, "amount")), str(f, "reason"));
+    await withPayment(sellerId, "credit", int(f, "won"), () => adminGrantCredits(sellerId, Number(str(f, "amount")), str(f, "reason")));
     return "/admin?granted=1";
   });
 }
 
 export async function adminPlanAction(sellerId: string, f: FormData) {
   await requireAdmin();
-  await attempt("/admin", async () => { await adminSetPlan(sellerId, str(f, "plan"), int(f, "months") ?? 1); return "/admin?planned=1"; });
+  await attempt("/admin", async () => { await withPayment(sellerId, "plan", int(f, "won"), () => adminSetPlan(sellerId, str(f, "plan"), int(f, "months") ?? 1)); return "/admin?planned=1"; });
 }
 
 // ── AI 상담 ──

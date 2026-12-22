@@ -193,7 +193,13 @@ async function imageBlock(u: string) {
     : { type: "image" as const, source: { type: "url" as const, url: u } };
 }
 
-async function ask(p: GenerateInput, task: string, effort: "low" | "medium", withImages = true): Promise<DetailPage> {
+// 새로 만들기는 Opus 5.5, 고치기·레퍼런스 안은 Haiku 5.5(토큰값 40분의 1). 크레딧 설계가 이 나눔을 전제로 한다(plans.ts).
+export const MODEL = { make: "claude-opus-5-5", edit: "claude-haiku-5-5" } as const;
+type Model = (typeof MODEL)[keyof typeof MODEL];
+// 거절 시 서버 쪽 대체 모델은 Opus·Sonnet만 받는다. Haiku 5.5는 넣지 않는다.
+const fallback = (model: Model) => (model === MODEL.make ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {});
+
+async function ask(p: GenerateInput, task: string, effort: "low" | "medium", withImages = true, model: Model = MODEL.make): Promise<DetailPage> {
   const images = withImages ? p.images.slice(0, AI_IMAGES) : [];
   const info = [
     `상품명(공급사): ${p.title}`,
@@ -205,10 +211,9 @@ async function ask(p: GenerateInput, task: string, effort: "low" | "medium", wit
   ].filter(Boolean).join("\n\n");
   try {
     const res = await client.beta.messages.parse({
-      model: "claude-opus-5-5",
+      model,
       max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallback(model),
       output_config: { effort, format: betaZodOutputFormat(DetailPage) },
       system: SYSTEM,
       messages: [{
@@ -224,7 +229,7 @@ async function ask(p: GenerateInput, task: string, effort: "low" | "medium", wit
     return res.parsed_output;
   } catch (e) {
     // 공급사 이미지 서버가 외부 접근을 막으면 이미지 없이 한 번 더 만든다.
-    if (withImages && images.length && e instanceof Anthropic.BadRequestError) return ask(p, task, effort, false);
+    if (withImages && images.length && e instanceof Anthropic.BadRequestError) return ask(p, task, effort, false, model);
     if (e instanceof Anthropic.AuthenticationError || (e instanceof Error && /apiKey|authToken/.test(e.message)))
       throw new Error("AI 연결 설정이 아직 안 돼 있어요. 운영자에게 알려 주세요.");
     throw e;
@@ -235,11 +240,11 @@ const reviseTask = (current: DetailPage, instruction: string) =>
   `지금 상세페이지(JSON):\n${JSON.stringify(current)}\n\n고칠 것: ${instruction}\n고칠 것만 바꾸고 나머지는 그대로 둔다. 지키는 것은 그대로 지킨다.`;
 
 /** 근거 없는 표현이 남았으면 한 번만 스스로 고치고, 그래도 남은 건 셀러 확인 목록에 올린다. */
-async function checked(p: GenerateInput, d: DetailPage): Promise<DetailPage> {
+async function checked(p: GenerateInput, d: DetailPage, model: Model = MODEL.make): Promise<DetailPage> {
   let issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d), d.productType);
   if (issues.length) {
     const list = issues.map((i) => `- ${i.path}: "${i.text}" (${i.why})`).join("\n");
-    d = await ask(p, reviseTask(d, `아래 표현은 원본에 근거가 없거나, 과장이거나, 업종상 쓸 수 없어요. 빼거나 원본에 있는 말로 바꿔 주세요.\n${list}`), "low");
+    d = await ask(p, reviseTask(d, `아래 표현은 원본에 근거가 없거나, 과장이거나, 업종상 쓸 수 없어요. 빼거나 원본에 있는 말로 바꿔 주세요.\n${list}`), "low", true, model);
     issues = checkDetail(d, sourceWithPhotos(sourceOf(p), d), d.productType);
   }
   return { ...d, checkBeforeUpload: [...new Set([...d.checkBeforeUpload, ...issueNotes(issues)])] };
@@ -343,7 +348,7 @@ export async function reviseDetailPage(p: GenerateInput, current: Detail, instru
   const { order, concepts, active, colors, en, ...d } = current;
   const now = { ...d, concept: concepts?.[active ?? 0]?.name ?? "1안", alts: [], myth: d.myth ?? null, howtoImages: d.howtoImages ?? [], conflicts: d.conflicts ?? [],
     checkBeforeUpload: d.checkBeforeUpload.filter((c) => !isAutoNote(c)) };
-  return finish(await checked(p, await ask(p, reviseTask(now, instruction), "low")), current);
+  return finish(await checked(p, await ask(p, reviseTask(now, instruction), "low", true, MODEL.edit), MODEL.edit), current);
 }
 
 /** 레퍼런스 사진(셀러가 좋다고 고른 남의 상세페이지 화면) 한 장에서 색·글꼴·분위기만 읽는 형식. 글과 사진은 가져오지 않는다. */
@@ -368,10 +373,8 @@ const RefStyle = z.object({
 export async function referenceConcept(p: GenerateInput, current: Detail, reference: Buffer): Promise<Concept> {
   const { concepts, ...d } = current;
   const res = await client.beta.messages.parse({
-    model: "claude-opus-5-5",
+    model: MODEL.edit,
     max_tokens: 6000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
     output_config: { effort: "low", format: betaZodOutputFormat(RefStyle) },
     system: `${SYSTEM}\n\n레퍼런스 안\n- 첨부한 사진은 셀러가 좋다고 고른 다른 상세페이지 화면이다. 색·글꼴 느낌·여백·제목 방식만 가져오고, 그 안의 글·사진·브랜드 이름은 가져오지 않는다.\n- 문구는 지금 상세페이지의 사실로만 새로 쓴다.`,
     messages: [{

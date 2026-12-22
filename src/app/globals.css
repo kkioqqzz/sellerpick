@@ -322,3 +322,7 @@ td.num { text-align: right; }
 .copy:hover { background: var(--line2); }
 .copy:focus-visible, .chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .copied { margin-left: 6px; font-size: 11px; color: var(--brand-text); }
+/* 달 고르기(마케터 성과·정산) */
+.months { display: flex; align-items: center; gap: 4px; font-size: 14px; white-space: nowrap; }
+.months a, .months span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; font-size: 20px; text-decoration: none; background: var(--card2); }
+.months span { opacity: .35; }

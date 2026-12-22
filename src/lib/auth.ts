@@ -6,14 +6,17 @@ import { hashPassword, sha256, verifyPassword } from "./crypto";
 import { grant } from "./credits";
 import { SIGNUP_BONUS_CREDITS, type PlanId } from "./plans";
 import { inviterByCode, linkInvite } from "./invites";
+import { linkMarketer, marketerReferral } from "./marketers";
 
 const COOKIE = "sp_session";
 const SESSION_DAYS = 30;
 
 export type Seller = { id: string; email: string; name: string; plan: PlanId; plan_until: Date | null };
 
-export async function signUp(email: string, password: string, name: string, inviteCode = ""): Promise<string> {
-  const inviter = await inviterByCode(inviteCode);
+export async function signUp(email: string, password: string, name: string, inviteCode = "", ref?: string): Promise<string> {
+  // 코드 칸에는 마케터 추천 코드나 친구 초대 코드가 온다. 한 가입은 한쪽에만 잡힌다.
+  const marketer = await marketerReferral(inviteCode, ref);
+  const inviter = marketer ? null : await inviterByCode(inviteCode);
   const hash = await hashPassword(password);
   const [s] = await sql`
     insert into sellers (email, password_hash, name) values (${email.toLowerCase()}, ${hash}, ${name})
@@ -24,23 +27,32 @@ export async function signUp(email: string, password: string, name: string, invi
   if (returning) return s.id;
   await withSeller(s.id, (tx) => grant(tx, s.id, SIGNUP_BONUS_CREDITS, "가입 축하 크레딧"));
   if (inviter) await sql.begin((tx) => linkInvite(tx, s.id, inviter));
+  if (marketer) await linkMarketer(s.id, marketer);
   return s.id;
 }
 
-// 15분 안에 같은 이메일 5번, 같은 IP 30번 틀리면 잠시 막는다.
-export async function logIn(email: string, password: string, ip = "unknown"): Promise<string | null> {
-  email = email.toLowerCase();
+// 15분 안에 같은 이메일 5번, 같은 IP 30번 틀리면 잠시 막는다. 마케터 로그인도 같이 쓴다(이메일 자리에 marketer:코드).
+export async function checkLoginLimit(email: string, ip: string) {
   const [f] = await sql`
     select count(*) filter (where email = ${email})::int as by_email, count(*) filter (where ip = ${ip})::int as by_ip
     from login_failures where at > now() - interval '15 minutes' and (email = ${email} or ip = ${ip})`;
   if (f.by_email >= 5 || f.by_ip >= 30) throw new Error("로그인 시도가 너무 많아요. 15분 뒤에 다시 해 주세요");
+}
+export async function noteLoginFailure(email: string, ip: string) {
+  await sql`insert into login_failures (email, ip) values (${email}, ${ip})`;
+  await sql`delete from login_failures where at < now() - interval '1 day'`;
+}
+export const clearLoginFailures = (email: string) => sql`delete from login_failures where email = ${email}`;
+
+export async function logIn(email: string, password: string, ip = "unknown"): Promise<string | null> {
+  email = email.toLowerCase();
+  await checkLoginLimit(email, ip);
   const [s] = await sql`select id, password_hash from sellers where email = ${email}`;
   if (!s || !(await verifyPassword(password, s.password_hash))) {
-    await sql`insert into login_failures (email, ip) values (${email}, ${ip})`;
-    await sql`delete from login_failures where at < now() - interval '1 day'`;
+    await noteLoginFailure(email, ip);
     return null;
   }
-  await sql`delete from login_failures where email = ${email}`;
+  await clearLoginFailures(email);
   return s.id;
 }
 

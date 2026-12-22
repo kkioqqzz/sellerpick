@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
-import { balance } from "@/lib/credits";
+import { balance, monthlyTopUp } from "@/lib/credits";
 import { listProducts } from "@/lib/products";
 import { PLANS, hasFeature } from "@/lib/plans";
 import { listOrders, sheetGroups, shipUrgency } from "@/lib/orders";
@@ -17,7 +17,7 @@ export default async function Home() {
   const s = await requireSeller();
   const orderOn = hasFeature(s.plan, "orderSync");
   const [products, credits, orders, sheets, handoffs, auto, [conn]] = await Promise.all([
-    listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), orderOn ? listOrders(s.id) : [], orderOn ? sheetGroups(s.id) : [],
+    listProducts(s.id), withSeller(s.id, async (tx) => (await monthlyTopUp(tx, s.id, s.plan), balance(tx, s.id))), orderOn ? listOrders(s.id) : [], orderOn ? sheetGroups(s.id) : [],
     unreadHandoffs(s.id), getAutomation(s.id),
     withSeller(s.id, (tx) => tx`
       select count(*)::int as n, max(last_sync_at) as last_sync_at, string_agg(platform || ': ' || last_sync_error, ' / ') as last_sync_error
