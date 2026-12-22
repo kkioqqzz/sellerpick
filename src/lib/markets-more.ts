@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
-import { MarketError, carrierCode, kstDate, kstDay, kstDigits, kstIso, kstTime, type MarketOrderLine, type OpenOrder, type Shipment } from "./market-base";
+import { MarketError, carrierCode, kstDate, kstDay, kstDigits, kstIso, kstTime, type MarketOrderLine, type OpenOrder, type Platform, type Shipment } from "./market-base";
 import { normalizeCarrier } from "./order-sheet";
 
-// 토스쇼핑·G마켓·옥션·11번가·카카오톡 스토어·카페24. 모양은 markets.ts 와 같다.
+// 토스쇼핑·G마켓·옥션·11번가·카카오톡 스토어·카페24·플레이오토. 모양은 markets.ts 와 같다.
 // 실제 판매자 키로는 아직 확인 전이다. 11번가는 공식 주문 문서가 로그인 뒤에만 열려 공개된 연동 코드들로 맞춰 봤다.
 
 const chunk = <T>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
@@ -107,11 +107,11 @@ export function esmJwt(c: EsmCreds, site: "A" | "G", host = new URL(process.env.
   return `${body}.${crypto.createHmac("sha256", c.secretKey).update(body).digest("base64url")}`;
 }
 
-// 주문조회는 5초에 한 번만 된다. shortcut: 이 서버 안에서만 간격을 지킨다. 서버를 늘리면 DB 잠금으로 바꾼다.
-const esmNext = new Map<string, number>();
-async function esmTurn(id: string) {
-  const at = Math.max(Date.now(), esmNext.get(id) ?? 0);
-  esmNext.set(id, at + 5100);
+// 호출 간격 지키기(ESM 주문조회 5초에 한 번, 플레이오토 1초에 세 번). shortcut: 이 서버 안에서만 지킨다. 서버를 늘리면 DB 잠금으로 바꾼다.
+const nextTurn = new Map<string, number>();
+async function turn(id: string, gapMs: number) {
+  const at = Math.max(Date.now(), nextTurn.get(id) ?? 0);
+  nextTurn.set(id, at + gapMs);
   if (at > Date.now()) await new Promise((ok) => setTimeout(ok, at - Date.now()));
 }
 
@@ -132,7 +132,7 @@ function esm(name: string, site: "A" | "G") {
   const orders = async (c: EsmCreds, orderStatus: number, since: Date) => {
     const out: any[] = [];
     for (let pageIndex = 1; pageIndex <= 20; pageIndex++) {
-      await esmTurn(c.masterId);
+      await turn(c.masterId, 5100);
       const d = await call(c, "/shipping/v1/Order/RequestOrders", {
         siteType: site === "A" ? 1 : 2, orderStatus, requestDateType: 2, requestDateFrom: kstDay(since),
         requestDateTo: kstDay(new Date(Date.now() + 864e5)), pageIndex, pageSize: 500, // 오늘 주문까지 받으려면 내일 날짜를 넣어야 한다
@@ -398,5 +398,101 @@ export const cafe24 = {
     await cafe24Call(c, "POST", `/orders/${s.ref.orderId}/shipments`, {
       shop_no: 1, request: { tracking_no: s.trackingNumber, shipping_company_code: hit.shipping_carrier_code, order_item_code: [s.ref.itemCode], status: "shipping" },
     });
+  },
+};
+
+// ── 플레이오토 2.0 (여러 판매처 주문을 모아 둔 솔루션. 공식 오픈API) ──
+// 판매처에서 주문을 걷고 송장을 전송하는 일은 플레이오토가 하고, 셀러픽은 플레이오토에 모인 주문을 읽고 송장을 적는다.
+
+type PlayautoCreds = { authKey: string; apiKey: string };
+const playautoTokens = new Map<string, { token: string; until: number }>();
+
+async function playautoFetch(c: PlayautoCreds, method: string, path: string, body?: unknown, token?: string) {
+  await turn(`playauto ${c.apiKey}`, 350);
+  const { r, j } = await json(`https://openapi.playauto.io/api${path}`, {
+    method, headers: { "x-api-key": c.apiKey, "Content-Type": "application/json", ...(token && { Authorization: `Token ${token}` }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!r.ok || j.error_code) {
+    if (token) playautoTokens.delete(c.authKey + c.apiKey);
+    throw new MarketError(`플레이오토 오류: ${[j.messages ?? j.message ?? r.status].flat().join(", ")}`);
+  }
+  return j;
+}
+async function playautoToken(c: PlayautoCreds) {
+  const hit = playautoTokens.get(c.authKey + c.apiKey);
+  if (hit && hit.until > Date.now()) return hit.token;
+  const token = [await playautoFetch(c, "POST", "/auth", { authentication_key: c.authKey })].flat()[0]?.token;
+  if (!token) throw new MarketError("플레이오토 인증 실패: 솔루션 인증키를 확인해 주세요");
+  playautoTokens.set(c.authKey + c.apiKey, { token, until: Date.now() + 20 * 36e5 }); // 24시간짜리
+  return token as string;
+}
+const playautoCall = async (c: PlayautoCreds, method: string, path: string, body?: unknown) => playautoFetch(c, method, path, body, await playautoToken(c));
+
+/** 주문 하나씩(묶음 단위 아님) 끝까지 읽는다. 문서의 설명과 예시가 results·result 로 달라 둘 다 받는다. */
+async function playautoOrders(c: PlayautoCreds, date_type: string, since: Date, status: string[]) {
+  const out: any[] = [];
+  for (let start = 0; start < 15_000; start += 500) {
+    const j = await playautoCall(c, "POST", "/orders", {
+      start, length: 500, orderby: "wdate asc", date_type, sdate: kstDay(since), edate: kstDay(new Date()), status, bundle_yn: false, masking_yn: false,
+    });
+    const rows = [j.results ?? j.result ?? []].flat();
+    out.push(...rows);
+    if (rows.length < 500) break;
+  }
+  return out;
+}
+
+const PLAYAUTO_MALLS: [RegExp, Platform][] = [
+  [/테무|temu/i, "temu"], [/쿠팡/, "coupang"], [/스마트스토어/, "naver"], [/토스/, "toss"], [/[G지]마켓/i, "gmarket"], [/옥션/, "auction"],
+  [/11번가/, "elevenst"], [/카카오|톡스토어/, "kakao"], [/카페24/, "cafe24"],
+];
+/** 플레이오토의 쇼핑몰 이름이 셀러픽에 직접 붙일 수 있는 판매처면 그 판매처. */
+export const playautoMall = (shopName: string) => PLAYAUTO_MALLS.find(([re]) => re.test(shopName))?.[1] ?? null;
+
+export const playauto = {
+  check: (c: PlayautoCreds) => { playautoTokens.delete(c.authKey + c.apiKey); return playautoToken(c); },
+
+  /** 주문확인까지 끝난 '신규주문'만 읽는다. 상태는 송장을 넣을 때까지 그대로 둔다. */
+  async fetchNew(c: PlayautoCreds, since: Date): Promise<MarketOrderLine[]> {
+    return (await playautoOrders(c, "wdate", since, ["신규주문"])).map((o) => ({
+      parentOrderSn: String(o.shop_ord_no_real || o.shop_ord_no), orderSn: String(o.uniq),
+      goodsId: o.shop_sale_no ? `${o.shop_cd}:${o.shop_sale_no}` : null, skuId: o.shop_sku_cd || null, goodsName: o.shop_sale_name,
+      spec: (o.shop_opt_name || "기본") + (o.shop_add_opt_name ? ` / 추가: ${o.shop_add_opt_name}` : ""), quantity: Number(o.sale_cnt) || 1,
+      orderedAt: kstDate(o.pay_time) ?? kstDate(o.ord_time) ?? new Date(), shipBy: null,
+      recipient: { name: o.to_name ?? "", phone: o.to_htel || o.to_tel || "", postCode: o.to_zipcd ?? "", address: join(o.to_addr1, o.to_addr2), memo: o.ship_msg || undefined },
+      ref: { uniq: String(o.uniq), mall: o.shop_name },
+    }));
+  },
+
+  async canceled(c: PlayautoCreds, open: OpenOrder[]) {
+    const gone = new Set((await playautoOrders(c, "ord_status_mdate", new Date(Date.now() - 14 * 864e5), ["취소완료"])).map((o) => String(o.uniq)));
+    return new Set(open.map((o) => o.orderSn).filter((sn) => gone.has(sn)));
+  },
+
+  /** 송장은 묶음번호 단위라, 여러 주문이 묶여 있으면 이 주문만 떼어 낸 뒤 출고지시하고 송장을 적어 출고완료로 바꾼다. */
+  async ship(c: PlayautoCreds, s: Shipment) {
+    const uniq = String(s.ref.uniq);
+    const rows = [(await playautoCall(c, "GET", `/order/${uniq}`)).order_data ?? []].flat();
+    const o = rows.find((x) => String(x.uniq) === uniq);
+    if (!o) throw new MarketError("플레이오토에서 주문을 찾을 수 없어요");
+    if (/^(취소|반품|교환|맞교환)/.test(o.ord_status)) throw new MarketError(`플레이오토에서 '${o.ord_status}' 상태인 주문이에요. 플레이오토에서 확인해 주세요`);
+    if (o.invoice_no === s.trackingNumber && /^(출고완료|배송|구매결정|판매완료)/.test(o.ord_status)) return; // 앞선 시도가 이미 들어갔다
+    // 이름이 비슷한 해외 택배사가 섞여 있을 수 있어 가장 짧은 이름을 고른다.
+    const carr_no = [(await playautoCall(c, "GET", "/carriers"))].flat().filter((x) => normalizeCarrier(x.carrier_name ?? "") === s.carrier)
+      .sort((a, b) => a.carrier_name.length - b.carrier_name.length)[0]?.carrier_code;
+    if (carr_no === undefined) throw new MarketError(`플레이오토에는 "${s.carrier}"로 송장을 등록할 수 없어요. 플레이오토에서 직접 넣어 주세요`);
+    let bundle_no = o.bundle_no;
+    if (rows.length > 1) {
+      const d = [await playautoCall(c, "PUT", "/order/divide", { uniqList: [uniq] })].flat()[0];
+      bundle_no = [d?.results ?? d?.result ?? []].flat().find((x: any) => String(x.uniq) === uniq)?.new_bundle_no;
+      if (!bundle_no) throw new MarketError("플레이오토에서 묶음 주문을 나누지 못했어요. 다시 등록해 주세요");
+    }
+    if (o.ord_status === "신규주문") await playautoCall(c, "PUT", "/order/instruction", { bundle_codes: [bundle_no], auto_bundle: false });
+    const j = await playautoCall(c, "PUT", "/order/setInvoice", {
+      orders: [{ bundle_no, carr_no: String(carr_no), invoice_no: s.trackingNumber }], overwrite: true, change_complete: true,
+    });
+    const hit = [j.results ?? j].flat()[0];
+    if (hit?.result !== "성공") throw new MarketError(`플레이오토 송장 등록 실패: ${[hit?.messages ?? hit?.message ?? "응답을 읽을 수 없어요"].flat().join(", ")}`);
   },
 };

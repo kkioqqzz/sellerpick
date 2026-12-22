@@ -6,6 +6,7 @@ import { hasFeature, type PlanId } from "./plans";
 import { linkUrl } from "./suppliers";
 import type { Recipient } from "./temu";
 import { PLATFORMS as PLATFORM_NAMES, cafe24Token, credsOf, market, type MarketCreds, type MarketOrderLine, type Platform } from "./markets";
+import { playautoMall } from "./markets-more";
 import { automationOf, autoOrderCandidates, autoPay } from "./automation";
 import { dueSlot } from "./schedule";
 import { CARRIERS } from "./carriers";
@@ -23,8 +24,8 @@ export type OrderRow = {
   platform: Platform; temu_goods_id: string | null; market_ref: Record<string, any>;
 };
 
-/** 화면에 쓸 판매처 이름. 엑셀로 넣은 주문은 셀러가 적은 이름. */
-export const marketName = (o: Pick<OrderRow, "platform" | "market_ref">) => (o.platform === "file" ? o.market_ref.mall : null) ?? PLATFORM_NAMES[o.platform];
+/** 화면에 쓸 판매처 이름. 엑셀로 넣은 주문은 셀러가 적은 이름, 플레이오토 주문은 원래 쇼핑몰 이름. */
+export const marketName = (o: Pick<OrderRow, "platform" | "market_ref">) => o.market_ref.mall ?? PLATFORM_NAMES[o.platform];
 
 /** 판매처 발송 기한. 아직 공급사가 안 보낸 주문만: 지났으면 late, 24시간 안이면 soon. */
 export function shipUrgency(o: Pick<OrderRow, "status" | "po_status" | "ship_by">, now = Date.now()): "late" | "soon" | null {
@@ -107,7 +108,7 @@ export async function syncOrders(sellerId: string, plan: PlanId): Promise<number
   const errors: string[] = [];
   for (const m of markets) {
     try {
-      added += await pullOrders(sellerId, m);
+      added += await pullOrders(sellerId, m, markets.map((x) => x.platform));
       await syncCancellations(sellerId, m);
       await withSeller(sellerId, (tx) => tx`
         update store_connections set last_sync_at = now(), last_sync_error = null where platform = ${m.platform}`);
@@ -122,10 +123,17 @@ export async function syncOrders(sellerId: string, plan: PlanId): Promise<number
   return added;
 }
 
-async function pullOrders(sellerId: string, m: MarketCreds) {
-  const lines = await market.fetchNew(m, new Date(Date.now() - (m.platform === "temu" ? 14 : 3) * 864e5));
+async function pullOrders(sellerId: string, m: MarketCreds, live: Platform[]) {
+  const viaPlayauto = m.platform === "playauto";
+  const lines = (await market.fetchNew(m, new Date(Date.now() - (m.platform === "temu" || viaPlayauto ? 14 : 3) * 864e5)))
+    .filter((l) => !viaPlayauto || !live.includes(playautoMall(String(l.ref.mall))!));
+  // 같은 주문이 플레이오토와 직접 연결(또는 엑셀) 양쪽으로 들어와 두 번 발주되는 것을 막는다.
+  const seen = new Set((lines.length ? await withSeller(sellerId, (tx) => tx`
+    select distinct temu_parent_order_sn as sn from orders
+    where (platform = 'playauto') <> ${viaPlayauto} and temu_parent_order_sn = any(${lines.map((l) => l.parentOrderSn)}::text[])`) : []).map((r) => r.sn));
   let added = 0;
   for (const l of lines) {
+    if (seen.has(l.parentOrderSn)) continue;
     added += await withSeller(sellerId, (tx) => insertOrder(tx, sellerId, m.platform, { ...l, productId: null, isTest: false }));
   }
   return added;

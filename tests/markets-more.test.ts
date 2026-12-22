@@ -10,7 +10,7 @@ const { signUp } = await import("@/lib/auth");
 const { decrypt, encrypt } = await import("@/lib/crypto");
 const { createManual } = await import("@/lib/products");
 const { createSupplier, setSupplierMail } = await import("@/lib/suppliers");
-const { linkOrderProduct, listOrders, runAutoOrder, sendScheduled, submitTracking, syncOrders } = await import("@/lib/orders");
+const { insertOrder, linkOrderProduct, listOrders, marketName, runAutoOrder, sendScheduled, submitTracking, syncOrders } = await import("@/lib/orders");
 const { importOrders, ledgerSheet, parseOrders, trackingExports, trackingSheet } = await import("@/lib/order-import");
 const { market } = await import("@/lib/markets");
 const { esmJwt, isMallId, xmlOrders } = await import("@/lib/markets-more");
@@ -197,6 +197,52 @@ describe("카페24", () => {
     expect(calls.at(-1)!.body.request).toMatchObject({ shipping_company_code: "0012", order_item_code: ["O1-01"] });
     expect(["myshop", "a.evil.com/", "x@y", ""].map(isMallId)).toEqual([true, false, false, false]);
   });
+});
+
+describe("플레이오토", () => {
+  const order = {
+    uniq: "900", bundle_no: "B1", ord_status: "신규주문", shop_name: "에이블리", shop_cd: "Z1", shop_ord_no: "AB-1", shop_sale_no: "77", shop_sale_name: "컵", shop_opt_name: "", sale_cnt: 2,
+    pay_time: "2026-12-21 10:00:00", to_name: "홍길동", to_tel: "", to_htel: "010-1", to_zipcd: "04500", to_addr1: "서울", to_addr2: "1층", ship_msg: "",
+  };
+  it("신규주문을 읽고, 직접 연결한 판매처와 이미 들어온 주문은 빼고, 묶음은 떼어 송장을 넣는다", async () => {
+    const { s, pid } = await seller("mm-pa@test.kr");
+    await withSeller(s, async (tx) => {
+      await tx`insert into store_connections (seller_id, platform, creds_enc, test_mode) values
+        (${s}, 'playauto', ${encrypt(JSON.stringify({ authKey: "a", apiKey: "k" }))}, false),
+        (${s}, 'elevenst', ${encrypt(JSON.stringify({ apiKey: "e" }))}, false)`;
+      await insertOrder(tx, s, "file", { parentOrderSn: "SS-9", orderSn: "SS-9", goodsId: null, skuId: null, productId: null, isTest: false, goodsName: "컵", spec: "기본", quantity: 1, recipient: { name: "홍", phone: "010", postCode: "", address: "서울" }, ref: { mall: "SSG" } });
+    });
+    let canceled: any[] = [], invoice: any = { result: "성공" };
+    const calls = fake([
+      [/11st/, () => Buffer.from("<ns2:orders/>")],
+      [/\/auth$/, () => [{ token: "tk", sol_no: 1 }]],
+      [/POST .*\/orders$/, (c) => ({ results: c.body.status[0] === "신규주문" ? [order, { ...order, uniq: "901", shop_name: "11번가" }, { ...order, uniq: "902", shop_name: "SSG", shop_ord_no: "SS-9" }] : canceled })],
+      [/GET .*\/order\/900/, () => ({ order_data: [order, { ...order, uniq: "950" }] })],
+      [/\/carriers/, () => [{ carrier_code: 99, carrier_name: "CJ대한통운 국제특송" }, { carrier_code: 4, carrier_name: "대한통운" }]],
+      [/divide/, () => [{ result: [{ uniq: "900", old_bundle_no: "B1", new_bundle_no: "B2" }] }]],
+      [/instruction/, () => ({ results: "성공" })],
+      [/setInvoice/, () => [invoice]],
+    ]);
+    expect(await syncOrders(s, "standard")).toBe(1);
+    expect(await syncOrders(s, "standard")).toBe(0);
+    expect(calls.filter((c) => c.url.endsWith("/auth"))).toHaveLength(1);
+    expect(calls.find((c) => c.url.endsWith("/orders"))!.headers).toMatchObject({ "x-api-key": "k", Authorization: "Token tk" });
+    const o = (await listOrders(s)).find((x) => x.platform === "playauto")!;
+    expect([marketName(o), o.temu_parent_order_sn, o.temu_goods_id, o.quantity]).toEqual(["에이블리", "AB-1", "Z1:77", 2]);
+    await linkOrderProduct(s, o.id, pid);
+    await runAutoOrder(s, "standard");
+    const row = async () => (await listOrders(s)).find((x) => x.id === o.id)!;
+    invoice = { result: "실패", error_code: "e2001", messages: ["묶음 없음"] };
+    await submitTracking(s, (await row()).po_id!, "CJ대한통운", "601234567890");
+    expect(await row()).toMatchObject({ po_status: "push_failed", push_error: "플레이오토 송장 등록 실패: 묶음 없음" });
+    invoice = { result: "성공" };
+    await submitTracking(s, (await row()).po_id!, "CJ대한통운", "601234567890");
+    expect((await row()).po_status).toBe("pushed");
+    expect(calls.find((c) => c.url.endsWith("/instruction"))!.body).toEqual({ bundle_codes: ["B2"], auto_bundle: false });
+    expect(calls.at(-1)!.body).toEqual({ orders: [{ bundle_no: "B2", carr_no: "4", invoice_no: "601234567890" }], overwrite: true, change_complete: true });
+    canceled = [{ uniq: "900" }];
+    expect(await market.canceled({ platform: "playauto", creds: { authKey: "a", apiKey: "k" } }, [{ orderSn: "900", parentOrderSn: "AB-1", ref: {} }, { orderSn: "7", parentOrderSn: "x", ref: {} }])).toEqual(new Set(["900"]));
+  }, 20_000);
 });
 
 describe("기타 판매처 엑셀", () => {

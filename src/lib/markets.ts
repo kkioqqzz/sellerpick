@@ -6,7 +6,7 @@ import { appCreds, confirmShipment, fetchOrderStatuses, fetchRecipient, fetchUns
 import {
   FORMS, MarketError, carrierCode, kstDay, kstIso, ready, type KeyPlatform, type MarketOrderLine, type OpenOrder, type Platform, type Shipment,
 } from "./market-base";
-import { auction, cafe24, cafe24Exchange, elevenst, gmarket, kakao, toss } from "./markets-more";
+import { auction, cafe24, cafe24Exchange, elevenst, gmarket, kakao, playauto, toss } from "./markets-more";
 
 // 판매처를 같은 모양으로 다룬다: 새 주문 가져오기, 취소 확인, 송장 등록. 여기는 테무·쿠팡·네이버, 나머지는 markets-more.ts.
 // 모두 각 판매처의 공식 판매자 API를 쓴다(로그인 화면을 대신 여는 방식 아님).
@@ -238,7 +238,7 @@ type Adapter = {
   check?: (c: any) => Promise<unknown>;
 };
 const ADAPTERS: Record<MarketCreds["platform"], Adapter> = {
-  temu, coupang, naver, toss, gmarket, auction, elevenst, kakao, cafe24,
+  temu, coupang, naver, toss, gmarket, auction, elevenst, kakao, cafe24, playauto,
 };
 
 /** 판매처별로 같은 이름의 함수를 부른다. */
