@@ -1,11 +1,15 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
-import { listOrders, shipUrgency, type OrderRow } from "@/lib/orders";
+import { listOrders, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import { PLATFORMS } from "@/lib/markets";
 import { listProducts } from "@/lib/products";
-import { approveOrdersAction, cancelOrderAction, linkProductAction, createTestOrderAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction } from "../../actions";
+import {
+  cancelOrderAction, createTestOrderAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
+  trackingFileAction,
+} from "../../actions";
+import { CopyFields, CopySheet, DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { I } from "@/components/icons";
 import { TrackingForm, fmtTracking } from "@/components/tracking-form";
@@ -14,7 +18,7 @@ const when = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/
 
 const shipDay = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit" });
 
-/** 테무 발송 기한 표시: 지났으면 빨강, 24시간 안이면 주의. */
+/** 판매처 발송 기한 표시: 지났으면 빨강, 24시간 안이면 주의. */
 function Due({ o }: { o: OrderRow }) {
   const u = shipUrgency(o);
   if (!u) return null;
@@ -30,18 +34,46 @@ function Line({ o }: { o: OrderRow }) {
   );
 }
 
+/** 공급처 하나 = 카드 하나. 새 발주가 있으면 보내기, 다 보냈으면 송장 기다리는 중. */
+function SheetCard({ g }: { g: SheetGroup }) {
+  const href = `/suppliers/${g.id}/sheet`;
+  return (
+    <div className="sheet">
+      <div className="row">
+        <span className="t"><b>{g.name}</b>
+          <small>{g.fresh ? `보낼 발주 ${g.fresh}건${g.waiting ? ` · 보낸 뒤 송장 대기 ${g.waiting}건` : ""}` : `보낸 발주 ${g.waiting}건 · 송장 기다리는 중`}</small></span>
+        {g.fresh > 0 ? <span className="dot red">안 보냄</span> : <span className="dot blue">보냄</span>}
+      </div>
+      <div className="actions" style={{ marginTop: 12 }}>
+        {g.fresh > 0
+          ? <DownloadSheet href={href} label={`파일 받기 (${g.fresh}건)`} primary />
+          : <DownloadSheet href={`${href}?all=1`} label="다시 받기" />}
+        <CopySheet href={g.fresh ? `${href}?copy=1` : `${href}?copy=1&all=1`} />
+        {g.contact_email && (
+          <form action={mailSheetAction.bind(null, g.id, "/orders")}>
+            <button className="btn sm" title={g.contact_email}><I name="mail" />{g.fresh ? "메일로 보내기" : "메일 다시 보내기"}</button>
+          </form>
+        )}
+        <ShareSheet href={g.fresh ? href : `${href}?all=1`} name={g.name} />
+      </div>
+    </div>
+  );
+}
+
 export default async function Orders({ searchParams }: { searchParams: Search }) {
   const s = await requireSeller();
   if (!hasFeature(s.plan, "orderSync")) {
     return (
       <>
         <Top title="주문·발주" />
-        <div className="notice"><I name="lock" /><span><b>주문 수집과 발주는 스탠다드 요금제부터예요.</b><br />테무·쿠팡·스마트스토어 주문을 가져와 승인 한 번으로 공급사에 넘기고, 송장을 판매처에 올려 드려요. <Link href="/settings#plans">요금제 보기</Link></span></div>
+        <div className="notice"><I name="lock" /><span><b>주문 수집과 발주는 스탠다드 요금제부터예요.</b><br />판매처 주문을 가져와 공급처별 발주서로 묶고, 받은 송장을 판매처에 올려 드려요. <Link href="/settings#plans">요금제 보기</Link></span></div>
       </>
     );
   }
-  const [orders, conns, products] = await Promise.all([
+  const q = await searchParams;
+  const [orders, groups, conns, products] = await Promise.all([
     listOrders(s.id),
+    sheetGroups(s.id),
     withSeller(s.id, (tx) => tx`select platform from store_connections where not test_mode`),
     listProducts(s.id),
   ]);
@@ -55,7 +87,6 @@ export default async function Orders({ searchParams }: { searchParams: Search })
   const manual = orders.filter((o) => o.status === "manual").length;
   const canceled = orders.filter((o) => o.status === "canceled").length;
 
-  const freshCost = fresh.reduce((n, o) => n + (o.cost_krw ?? 0), 0);
 
   return (
     <>
@@ -65,42 +96,53 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           : <form action={createTestOrderAction}><button className="btn sm">테스트 주문 만들기</button></form>}
       </Top>
       <Flash searchParams={searchParams} ok={{
-        synced: "판매처 주문을 불러왔어요.", linked: "상품을 이었어요. 같은 판매처 상품의 다음 주문부터는 자동으로 공급사가 붙어요.", testOrder: "테스트 주문을 만들었어요. 승인해서 발주부터 송장까지 흐름을 확인해 보세요.",
-        approved: "공급사에 발주했어요. 송장이 들어오면 테무에 자동으로 올려요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급사 화면에 환급 대기로 남아요.",
+        synced: "판매처 주문을 불러왔어요.", linked: "상품을 이었어요. 같은 판매처 상품의 다음 주문부터는 자동으로 공급처가 붙어요.",
+        testOrder: "테스트 주문을 만들었어요. 공급처별 발주서에 들어갔어요.", mailed: "발주서를 메일로 보냈어요.",
+        filed: "송장 파일을 넣고 판매처에 등록했어요.", copied: "복사했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급처 화면에 환급 대기로 남아요.",
         tracked: "송장을 넣었어요.", pushed: "판매처에 송장을 등록했어요.",
       }} />
       {!live && <p className="hint" style={{ margin: "-8px 0 12px" }}>연결된 판매처가 없어 테스트 모드예요. 테스트 주문의 송장은 판매처로 보내지 않아요. <Link href="/settings">판매처 연결</Link></p>}
 
-      {fresh.length ? (<>
-        <form action={approveOrdersAction}>
-          <div className="notice bad">
-            <I name="alert" />
-            <span><b>승인 대기 {fresh.length}건{freshCost > 0 && ` · ${won(freshCost)}`}</b><br />승인하면 공급사에 발주가 나가요. 승인 전에는 아무것도 보내지 않아요.</span>
-          </div>
+      {groups.length > 0 && (
+        <div className="sec">
+          <h2>공급처별 발주서 <small>{groups.reduce((n, g) => n + g.fresh, 0)}건 보낼 차례</small></h2>
+          <div className="panel">{groups.map((g) => <SheetCard key={g.id} g={g} />)}</div>
+          <form action={trackingFileAction.bind(null, "/orders")} className="upline">
+            {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="엑셀 비밀번호" style={{ width: 130 }} />}
+            <span className="t"><b>송장 파일 올리기</b><small className="wrap">공급처가 택배사·송장번호를 채워 보낸 파일을 그대로 올리면 판매처까지 한 번에 등록해요. 엑셀·CSV·비밀번호 걸린 엑셀, 공급처 자체 양식도 돼요.</small></span>
+            <FilePick label="파일 고르기" />
+          </form>
+        </div>
+      )}
+      {!groups.length && !fresh.length && <div className="notice"><I name="check" /><span>지금 보낼 발주서가 없어요. 새 주문이 들어오면 공급처별로 바로 묶여요.</span></div>}
+
+      {fresh.length > 0 && (
+        <div className="sec">
+          <h2>공급처 미정 <small>{fresh.length}건</small></h2>
+          <p className="hint" style={{ margin: "-4px 0 8px" }}>셀러픽 상품을 고르거나 상품에 공급처를 정하면 바로 그 공급처 발주서로 들어가요.</p>
           <div className="panel">
-            {fresh.map((o) => (<div key={o.id}>
-              <div className="row">
-                <input type="checkbox" className="cb" name="orderId" value={o.id} defaultChecked={!!o.supplier_id} aria-label={`${o.goods_name} 발주`} />
-                <Line o={o} />
-                {!o.supplier_name && o.product_id && <Link className="dot red" href={`/products/${o.product_id}`}>공급사 미정</Link>}
-                <button className="btn link small" formAction={markManualAction.bind(null, o.id)} title="판매처에서 직접 처리한 주문은 다시 발주하지 않아요">직접 처리함</button>
-                <button className="btn link small" formAction={cancelOrderAction.bind(null, o.id)}>취소</button>
-              </div>
-              {!o.product_id && (
-                <div className="inline" style={{ margin: "0 0 12px 36px" }}>
-                  <select name="productId" form={`link-${o.id}`} aria-label={`${o.goods_name}에 이을 셀러픽 상품`} defaultValue="" style={{ flex: 1 }}>
-                    <option value="" disabled>{PLATFORMS[o.platform]} 상품 → 셀러픽 상품 고르기</option>
-                    {products.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
-                  </select>
-                  <button className="btn sm" form={`link-${o.id}`}>잇기</button>
+            {fresh.map((o) => (
+              <div key={o.id}>
+                <div className="row">
+                  <Line o={o} />
+                  {o.product_id && <Link className="dot red" href={`/products/${o.product_id}`}>공급처 정하기</Link>}
+                  <form action={markManualAction.bind(null, o.id)}><button className="btn link small" title="직접 처리한 주문은 발주서에 넣지 않아요">직접 처리함</button></form>
+                  <form action={cancelOrderAction.bind(null, o.id)}><button className="btn link small">취소</button></form>
                 </div>
-              )}
-            </div>))}
+                {!o.product_id && (
+                  <form action={linkProductAction.bind(null, o.id)} className="inline" style={{ marginTop: 8 }}>
+                    <select name="productId" required aria-label={`${o.goods_name}에 이을 셀러픽 상품`} defaultValue="" style={{ flex: 1 }}>
+                      <option value="" disabled>{PLATFORMS[o.platform]} 상품 → 셀러픽 상품 고르기</option>
+                      {products.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+                    </select>
+                    <button className="btn sm">잇기</button>
+                  </form>
+                )}
+              </div>
+            ))}
           </div>
-          <button className="btn primary block">체크한 주문 발주하기</button>
-        </form>
-        {fresh.filter((o) => !o.product_id).map((o) => <form key={o.id} id={`link-${o.id}`} action={linkProductAction.bind(null, o.id)} hidden />)}
-      </>) : <div className="notice"><I name="check" /><span>승인을 기다리는 새 주문이 없어요.</span></div>}
+        </div>
+      )}
 
       {failed.length > 0 && (
         <div className="sec">
@@ -134,7 +176,11 @@ export default async function Orders({ searchParams }: { searchParams: Search })
                     {o.po_status === "sent" && <form action={cancelOrderAction.bind(null, o.id)}><button className="btn link small">주문 취소</button></form>}
                   </span>
                 </div>
-                <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.po_id!, "/orders")} carrier={o.carrier} tracking={o.tracking_number} /></div>
+                {o.po_status === "sent" && <CopyFields orderId={o.id} />}
+                <details style={{ marginTop: 6 }}>
+                  <summary className="sub small" style={{ cursor: "pointer" }}>송장 직접 넣기</summary>
+                  <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.po_id!, "/orders")} carrier={o.carrier} tracking={o.tracking_number} /></div>
+                </details>
               </div>
             ))}
           </div>

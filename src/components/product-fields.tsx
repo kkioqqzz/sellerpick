@@ -13,6 +13,8 @@ export function ProductFields({ p, suppliers }: { p?: Product; suppliers: { id: 
       ) : (
         <p className="sub small">주문이 들어오면 발주할 곳이에요. <Link href="/suppliers">공급사를 먼저 추가</Link>해 주세요.</p>
       )}
+      <label htmlFor="supplierCode">공급처 상품코드 (도매몰 상품번호, 있으면)</label>
+      <input id="supplierCode" name="supplierCode" defaultValue={p?.supplier_code ?? ""} placeholder="예: 12345678" />
       <label htmlFor="title">상품명 (공급사 기준)</label>
       <input id="title" name="title" defaultValue={p?.title} required />
       <div className="grid2">
