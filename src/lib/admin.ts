@@ -1,11 +1,12 @@
 import { sql, withSeller } from "./db";
 import { grant } from "./credits";
 import { rewardInviter } from "./invites";
+import { discountOf } from "./payouts";
 import { PLANS, type PlanId } from "./plans";
 
 // 운영자 전용. 셀러 경계를 넘는 조회라 호출 전에 requireAdmin() 으로 막는다.
-export const listSellersForAdmin = () => sql<{ id: string; email: string; name: string; plan: PlanId; credits: number; products: number; orders: number; created_at: Date }[]>`
-  select s.id, s.email, s.name, s.plan, s.created_at,
+export const listSellersForAdmin = () => sql<{ id: string; email: string; name: string; plan: PlanId; discount: number; credits: number; products: number; orders: number; created_at: Date }[]>`
+  select s.id, s.email, s.name, s.plan, s.created_at, ${discountOf(sql`s.id`)} as discount,
     (select coalesce(sum(delta), 0) from credit_ledger c where c.seller_id = s.id)::int as credits,
     (select count(*) from products p where p.seller_id = s.id)::int as products,
     (select count(*) from orders o where o.seller_id = s.id and not o.is_test)::int as orders

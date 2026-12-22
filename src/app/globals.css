@@ -301,3 +301,8 @@ td.num { text-align: right; }
 .swatches button { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line2); cursor: pointer; padding: 0; }
 .swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
 .swatches.fonts button { width: 44px; height: 44px; border-radius: 14px; background: var(--card2); color: var(--ink); font-size: 22px; line-height: 1; }
+
+/* 달 고르기(마케터 성과·정산) */
+.months { display: flex; align-items: center; gap: 4px; font-size: 14px; white-space: nowrap; }
+.months a, .months span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; font-size: 20px; text-decoration: none; background: var(--card2); }
+.months span { opacity: .35; }

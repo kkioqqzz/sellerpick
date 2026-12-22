@@ -26,3 +26,15 @@ export const INVITE = {
   paid: CREDIT_COST.detailPage * 8,
   monthlyCap: 10,
 } as const;
+
+// SNS 마케터 수익 배분(2026-12-22 기획안). 기준은 부가세와 환불을 뺀 순매출이고, 그달에 결제한 셀러 수로 그달 수수료율이 정해진다.
+export const MARKETER = {
+  tiers: [{ from: 30, rate: 30 }, { from: 10, rate: 25 }, { from: 1, rate: 20 }],
+  cookieDays: 30, // 링크를 누르고 이 안에 가입해야 인정
+  discount: 30, // 링크·코드로 가입한 셀러의 첫 요금제 결제 할인 %(발급할 때 기본값, 마케터마다 바꿀 수 있음)
+  months: 12, // 셀러의 첫 결제부터 나누는 기간
+  closeDay: 15, // 다음 달 이날부터 정산 확정(14일까지 환불 확인)
+  payDay: 20,
+  minPayout: 10_000, // 못 미치면 다음 달로 넘김
+  taxRate: 0.02, // 사업소득 원천징수. 2027-01-01 지급분부터 2%(+ 지방세 10% = 2.2%). 첫 정산이 2027년 1월이라 3%는 쓰지 않는다.
+} as const;
