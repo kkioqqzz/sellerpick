@@ -4,20 +4,30 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { endSession, logIn, requireAdmin, requireSeller, signUp, startSession } from "@/lib/auth";
+import { hasFeature } from "@/lib/plans";
 import { adminGrantCredits, adminSetPlan } from "@/lib/admin";
 import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
 import { customerSays, getCsSettings, saveCsSettings, sellerReply, shopBySlug } from "@/lib/cs";
 import { withSeller } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { checkMarket } from "@/lib/markets";
+import { cafe24Authorize } from "@/lib/markets-more";
+import { FORMS, type KeyPlatform } from "@/lib/market-base";
+import { cleanTimes } from "@/lib/schedule";
+import { importOrders } from "@/lib/order-import";
+import { connectMall, disconnectMall, placeMallOrders, releaseMallOrder, setMallOption, setMallOrderNo } from "@/lib/wholesale";
+import type { Mall } from "@/lib/mall-base";
 import { deleteAccount, requestPasswordReset, resetPassword } from "@/lib/ops";
 import { applyConcept, type Detail } from "@/lib/detail-page";
 import { readDocText } from "@/lib/doc-text";
 import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
 import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
-import { CONNECT_TYPES, createSupplier, rotateLink, supplierByToken, type ConnectType } from "@/lib/suppliers";
+import { FIELDS, FORMATS, type Field, type SheetFormat } from "@/lib/order-sheet";
+import { PasswordNeeded } from "@/lib/office-crypto";
+import { CONNECT_TYPES, createSupplier, rotateLink, setSupplierMail, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  approveOrders, cancelOrder, createTestOrder, linkOrderProduct, markManual, markPaid, pushTracking, resolveClaim, submitTracking, syncOrders,
+  applyTrackingFile, cancelOrder, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  setSheetTemplate, submitTracking, syncOrders, templateFromFile,
 } from "@/lib/orders";
 import {
   changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, referenceDetail, reviseDetail, savePitch, updateProduct,
@@ -32,12 +42,14 @@ function userMessage(e: unknown) {
   return "문제가 생겼어요. 잠시 후 다시 해 주세요.";
 }
 
-async function attempt(failTo: string, fn: () => Promise<string>) {
+async function attempt(failTo: string | ((e: unknown) => string), fn: () => Promise<string>) {
   let to: string;
   try {
     to = await fn();
   } catch (e) {
-    redirect(`${failTo}${failTo.includes("?") ? "&" : "?"}error=${encodeURIComponent(userMessage(e))}`);
+    const back = typeof failTo === "string" ? failTo : failTo(e);
+    const [path, hash] = back.split("#");
+    redirect(`${path}${path.includes("?") ? "&" : "?"}error=${encodeURIComponent(userMessage(e))}${hash ? `#${hash}` : ""}`);
   }
   redirect(to);
 }
@@ -116,6 +128,7 @@ function productFields(f: FormData): ProductFields {
   return {
     title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images,
     sourceText: str(f, "sourceText").slice(0, 5000), pitch: str(f, "pitch").slice(0, 200), supplierId: str(f, "supplierId") || null,
+    supplierCode: f.has("supplierCode") ? str(f, "supplierCode").slice(0, 60) : undefined,
   };
 }
 
@@ -173,6 +186,8 @@ export async function saveProductAction(id: string, f: FormData) {
       };
     }
     await updateProduct(s.id, id, productFields(f), detail);
+    // 공급처를 정하면 기다리던 새 주문이 바로 발주서로 넘어간다.
+    if (hasFeature(s.plan, "approvalOrder")) await runAutoOrder(s.id, s.plan);
     return `/products/${id}?saved=1`;
   });
 }
@@ -298,29 +313,33 @@ export async function saveTemuAction(f: FormData) {
 }
 
 /**
- * 쿠팡·스마트스토어 연결. 비밀값은 바꿀 때만 넣으면 되고(비우면 저장된 값 유지), 암호화해서 저장한다.
+ * 키로 붙이는 판매처 연결(칸은 market-base 의 FORMS). 비밀값은 바꿀 때만 넣으면 되고(비우면 저장된 값 유지), 암호화해서 저장한다.
  * 테스트 모드를 끄면 저장 전에 판매처에 한 번 물어봐서 키가 맞는지 확인한다.
  */
-export async function saveMarketAction(platform: "coupang" | "naver", f: FormData) {
+export async function saveMarketAction(platform: KeyPlatform, f: FormData) {
   const s = await requireSeller();
   await attempt(`/settings#${platform}`, async () => {
-    if (platform !== "coupang" && platform !== "naver") throw new Error("없는 판매처예요");
+    if (!Object.hasOwn(FORMS, platform)) throw new Error("없는 판매처예요");
     const days = Math.max(1, Math.min(int(f, "shipmentLimitDay") ?? 2, 30));
     const testMode = f.get("testMode") === "on";
-    const [old] = await withSeller(s.id, (tx) => tx`select creds_enc from store_connections where platform = ${platform}`);
+    const [old] = await withSeller(s.id, (tx) => tx`select creds_enc, last_sync_error from store_connections where platform = ${platform}`);
     const prev = old?.creds_enc ? JSON.parse(decrypt(old.creds_enc)) : {};
-    const keys = platform === "coupang" ? ["vendorId", "accessKey", "secretKey"] : ["clientId", "clientSecret"];
-    const creds = Object.fromEntries(keys.map((k) => [k, str(f, k) || prev[k] || ""]));
-    if (!testMode) {
-      if (keys.some((k) => !creds[k])) throw new Error("실제로 연결하려면 칸을 모두 채워 주세요");
-      await checkMarket(platform, creds);
-    }
+    // 카페24 토큰처럼 칸에 없는 저장값도 지킨다.
+    const creds = { ...prev, ...Object.fromEntries(FORMS[platform].fields.map(({ name }) => [name, str(f, name) || prev[name] || ""])) };
+    if (platform === "cafe24" && creds.mallId !== prev.mallId) delete creds.refreshToken;
+    if (!testMode) await checkMarket(platform, creds);
+    const consent = platform === "cafe24" && !testMode && (!creds.refreshToken || !!old?.last_sync_error); // 연결이 끊겼으면 동의부터 다시
     await withSeller(s.id, (tx) => tx`
       insert into store_connections (seller_id, platform, creds_enc, shipment_limit_day, test_mode)
-      values (${s.id}, ${platform}, ${encrypt(JSON.stringify(creds))}, ${days}, ${testMode})
+      values (${s.id}, ${platform}, ${encrypt(JSON.stringify(creds))}, ${days}, ${testMode || consent})
       on conflict (seller_id, platform) do update set
         creds_enc = excluded.creds_enc, shipment_limit_day = excluded.shipment_limit_day, test_mode = excluded.test_mode,
         last_sync_error = null, updated_at = now()`);
+    if (consent) {
+      const state = crypto.randomUUID();
+      (await cookies()).set("sp_cafe24", state, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api/cafe24", maxAge: 600 });
+      return cafe24Authorize(creds.mallId, state);
+    }
     return `/settings?saved=1#${platform}`;
   });
 }
@@ -345,6 +364,46 @@ export async function rotateLinkAction(id: string) {
   await attempt(`/suppliers/${id}`, async () => { await rotateLink(s.id, id); return `/suppliers/${id}?rotated=1`; });
 }
 
+export async function supplierMailAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}`, async () => {
+    const times = f.get("ownTimes") === "on" ? cleanTimes(f.getAll("time").map(String)) : null;
+    await setSupplierMail(s.id, id, str(f, "emails"), times);
+    return `/suppliers/${id}?mailSaved=1#sheet`;
+  });
+}
+
+export async function connectMallAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}#mall`, async () => {
+    if (f.get("off")) { await disconnectMall(s.id, id); return `/suppliers/${id}?mallOff=1#mall`; }
+    const ip = (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "127.0.0.1"; // 도매꾹이 로그인한 사람의 IP 를 요구한다
+    const [mall, market] = str(f, "mall").split(":");
+    await connectMall(s.id, id, mall as Mall, { apiKey: str(f, "apiKey"), id: str(f, "mallId"), pw: String(f.get("mallPw") ?? ""), market: market ?? "", ip });
+    return `/suppliers/${id}?mallOn=1#mall`;
+  });
+}
+
+export async function placeMallAction(id: string) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}#mall`, async () => {
+    const r = await placeMallOrders(s.id, id);
+    if (r.problems.length) throw new Error(`주문 ${r.placed}건을 넣었어요. ${r.problems.length}건은 못 넣었으니 아래 송장 대기에서 이유를 봐 주세요`);
+    return `/suppliers/${id}?mallPlaced=1#mall`;
+  });
+}
+
+/** 송장 대기 줄의 도매몰 칸: 주문번호 적기, 옵션 잇기, 안 들어간 주문 풀기. */
+export async function mallOrderAction(id: string, poId: string, kind: "no" | "option" | "release", f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}`, async () => {
+    if (kind === "no") await setMallOrderNo(s.id, poId, str(f, "value"));
+    else if (kind === "option") await setMallOption(s.id, poId, str(f, "value"));
+    else await releaseMallOrder(s.id, poId);
+    return `/suppliers/${id}?mallSaved=1`;
+  });
+}
+
 export async function markPaidAction(id: string, f: FormData) {
   const s = await requireSeller();
   await attempt(`/suppliers/${id}`, async () => {
@@ -363,23 +422,13 @@ export async function createTestOrderAction() {
   await attempt("/orders", async () => { await createTestOrder(s.id, s.plan); return "/orders?testOrder=1"; });
 }
 
-export async function approveOrdersAction(f: FormData) {
-  const s = await requireSeller();
-  await attempt("/orders", async () => {
-    const ids = f.getAll("orderId").map(String);
-    if (!ids.length) throw new Error("발주할 주문을 골라 주세요");
-    const r = await approveOrders(s.id, s.plan, ids);
-    if (r.skipped.length) throw new Error(`${r.sent}건 발주했어요. 공급사가 안 정해진 상품은 건너뛰었어요: ${r.skipped.join(", ")}`);
-    return `/orders?approved=${r.sent}`;
-  });
-}
-
 export async function linkProductAction(orderId: string, f: FormData) {
   const s = await requireSeller();
   await attempt("/orders", async () => {
     const productId = str(f, "productId");
     if (!productId) throw new Error("이을 상품을 골라 주세요");
     await linkOrderProduct(s.id, orderId, productId);
+    await runAutoOrder(s.id, s.plan); // 공급처가 정해졌으니 바로 발주서로
     return "/orders?linked=1";
   });
 }
@@ -412,6 +461,89 @@ export async function supplierTrackingAction(token: string, poId: string, f: For
   });
 }
 
+const MAX_SHEET = 10 * 1024 * 1024;
+
+async function sheetFile(f: FormData) {
+  const file = f.get("file");
+  if (!(file instanceof File) || !file.size) throw new Error("파일을 골라 주세요");
+  if (file.size > MAX_SHEET) throw new Error("10MB보다 작은 파일만 올릴 수 있어요");
+  return { buf: Buffer.from(await file.arrayBuffer()), name: file.name, password: str(f, "password") };
+}
+
+// 비밀번호 걸린 엑셀이면 돌아간 화면에 비밀번호 칸을 띄운다(pw=1).
+const fileBack = (back: string) => (e: unknown) => (e instanceof PasswordNeeded ? `${back.split("#")[0]}${back.includes("?") ? "&" : "?"}pw=1` : back);
+
+/** 송장 파일 결과를 한 줄로. 못 넣은 줄은 앞의 세 줄까지 이유와 함께 알려 준다. */
+function trackingResult(r: Awaited<ReturnType<typeof applyTrackingFile>>, back: string) {
+  if (!r.problems.length) return `${back}?filed=${r.done}`;
+  const head = r.problems.slice(0, 3).map((p) => `${p.line}번째 줄 ${p.orderNo}: ${p.reason}`).join(" / ");
+  const more = r.problems.length > 3 ? ` 외 ${r.problems.length - 3}줄` : "";
+  throw new Error(`송장 ${r.done}건을 넣었어요. ${r.problems.length}줄은 못 넣었어요 → ${head}${more}`);
+}
+
+/** 기타 판매처 주문 엑셀 넣기. */
+export async function importOrdersAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt(fileBack("/orders"), async () => {
+    const { buf, name, password } = await sheetFile(f);
+    const r = await importOrders(s.id, s.plan, str(f, "mall").slice(0, 30), buf, name, password);
+    if (r.problems.length) {
+      const head = r.problems.slice(0, 3).map((p) => `${p.line}번째 줄 ${p.reason}`).join(" / ");
+      throw new Error(`주문 ${r.added}건을 넣었어요. ${r.problems.length}줄은 못 넣었어요: ${head}${r.problems.length > 3 ? ` 외 ${r.problems.length - 3}줄` : ""}`);
+    }
+    return r.added ? `/orders?imported=${r.added}` : "/orders?importedSame=1";
+  });
+}
+
+export async function mailSheetAction(supplierId: string, back: string) {
+  const s = await requireSeller();
+  await attempt(back, async () => `${back}${back.includes("?") ? "&" : "?"}mailed=${await mailSheet(s.id, supplierId)}`);
+}
+
+export async function trackingFileAction(back: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(fileBack(back), async () => {
+    const { buf, name, password } = await sheetFile(f);
+    return trackingResult(await applyTrackingFile(s.id, buf, name, undefined, password), back);
+  });
+}
+
+export async function supplierTrackingFileAction(token: string, f: FormData) {
+  await attempt(fileBack(`/s/${token}`), async () => {
+    const sup = await supplierByToken(token);
+    if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
+    const { buf, name, password } = await sheetFile(f);
+    return trackingResult(await applyTrackingFile(sup.seller_id, buf, name, sup.id, password), `/s/${token}`);
+  });
+}
+
+export async function sheetTemplateAction(supplierId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(fileBack(`/suppliers/${supplierId}`), async () => {
+    const { buf, name, password } = await sheetFile(f);
+    await setSheetTemplate(s.id, supplierId, await templateFromFile(s.id, supplierId, buf, name, password));
+    return `/suppliers/${supplierId}?template=1#sheet`;
+  });
+}
+
+export async function sheetColumnsAction(supplierId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${supplierId}`, async () => {
+    if (f.get("reset")) { await setSheetTemplate(s.id, supplierId, null); return `/suppliers/${supplierId}?template=1#sheet`; }
+    const heads = f.getAll("h").map(String), fields = f.getAll("f").map(String);
+    const valid = new Set(Object.keys(FIELDS));
+    const old = await getSheetTemplate(s.id, supplierId);
+    const format = str(f, "format") as SheetFormat;
+    await setSheetTemplate(s.id, supplierId, {
+      ...old,
+      columns: heads.map((h, i) => ({ h: h.slice(0, 60), f: valid.has(fields[i]) ? (fields[i] as Field) : null })),
+      format: format in FORMATS ? format : "xlsx",
+      sender: str(f, "sender").slice(0, 40) || undefined, senderPhone: str(f, "senderPhone").slice(0, 20) || undefined,
+    });
+    return `/suppliers/${supplierId}?template=1#sheet`;
+  });
+}
+
 export async function cancelOrderAction(orderId: string) {
   const s = await requireSeller();
   await attempt("/orders", async () => { await cancelOrder(s.id, orderId, "셀러가 취소함"); return "/orders?canceled=1"; });
@@ -425,6 +557,7 @@ export async function saveAutomationAction(f: FormData) {
     await saveAutomation(s.id, s.plan, {
       auto_order: f.get("autoOrder") === "on", auto_pay: f.get("autoPay") === "on",
       pay_per_order_limit_krw: int(f, "perOrder") ?? 100000, pay_daily_limit_krw: int(f, "daily") ?? 500000,
+      order_times: cleanTimes(f.getAll("time").map(String)), skip_holidays: f.get("skipHolidays") === "on",
     });
     return "/automation?autoSaved=1";
   });

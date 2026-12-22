@@ -1,0 +1,81 @@
+import { MallError, mallFetch, type MallAdapter } from "./mall-base";
+import { normPhone } from "./order-sheet";
+
+// 도매꾹·도매매 공식 Private API(openapi.domeggook.com, 주문서 생성 연동 가이드 4.3).
+// 셀러가 자기 아이디로 권한을 신청해 승인받아야 한다. 실제 계정으로는 아직 확인 전이다.
+
+type Creds = { apiKey: string; id: string; market: "supply" | "dome"; sId: string; renew: number };
+
+async function call(method: "GET" | "POST", params: Record<string, string>): Promise<any> {
+  const q = new URLSearchParams({ om: "json", oe: "utf-8", ie: "utf-8", ...params });
+  const url = "https://www.domeggook.com/ssl/api/";
+  const { status, j } = await mallFetch("도매꾹", method === "GET" ? `${url}?${q}` : url, { method, body: method === "POST" ? q : undefined });
+  const e = j.errors ?? j.domeggook?.errors;
+  // DB_INSERT_ERROR 는 일부가 주문됐을 수 있다고 가이드에 적혀 있다.
+  if (e) throw Object.assign(new MallError(`도매꾹: ${e.dmessage ?? e.message ?? e.code}`, e.dcode === "DB_INSERT_ERROR"), { dcode: e.dcode });
+  if (status >= 400) throw new MallError(`도매꾹이 답하지 않았어요 (${status})`, true);
+  return j.domeggook ?? j;
+}
+
+const cut = (s: string, n: number) => [...s.replace(/[|\r\n]+/g, " ").trim()].slice(0, n).join("");
+
+/** 하이픈이 있어야 받아 준다. 휴대전화(01x)와 안전번호(050x, 0707)만 된다. */
+export function mobile(p: string) {
+  const d = normPhone(p);
+  const m = /^(01\d)(\d{3,4})(\d{4})$/.exec(d) ?? /^(050[2-7])(\d{3,4})(\d{4})$/.exec(d) ?? /^(050)(\d{4})(\d{4})$/.exec(d) ?? /^(070)(7\d{3})(\d{4})$/.exec(d);
+  if (!m) throw new MallError("받는 분 휴대전화 번호가 없어 도매꾹에 넣을 수 없어요");
+  return m.slice(1).join("-");
+}
+
+/** 도로명·지번 번호 뒤를 상세주소로 나눈다. 상세주소가 필수라 없으면 '-'. */
+export function splitAddress(a: string): [string, string] {
+  const s = a.replace(/\s+/g, " ").trim();
+  const m = /^(.*?(?:로|길|동|리|가)\s?(?:\d+[가-힣]?길\s?)?(?:지하\s?|산\s?)?\d+(?:-\d+)?(?![\d가-힣]))[\s,]*(.*)$/.exec(s);
+  return m ? [m[1], m[2] || "-"] : [s, "-"];
+}
+
+export const domeggook: MallAdapter<Creds> = {
+  /** 로그인해서 30일짜리 세션을 받는다. 비밀번호는 여기서 쓰고 버린다. */
+  async connect({ apiKey, id, pw, market, ip }) {
+    if (!apiKey || !id || !pw) throw new Error("API 키, 아이디, 비밀번호를 모두 넣어 주세요");
+    const d = await call("POST", { ver: "4.1", mode: "setLogin", aid: apiKey, id, pw, loginKeep: "on", ip, device: "Third Party" });
+    if (!d.sId) throw new MallError("도매꾹 로그인이 안 됐어요. 아이디와 Private API 승인을 확인해 주세요");
+    return { apiKey, id: d.id ?? id, market: market === "dome" ? "dome" : "supply", sId: d.sId, renew: Number(d.sIdRenewDate) || 0 };
+  },
+
+  async open(c) {
+    const d = await call("POST", { ver: "4.0", mode: "setLoginChk", aid: c.apiKey, id: c.id, sId: c.sId, loginKeep: "on", sIdRenewDate: String(c.renew) });
+    if (!d.sId) throw new MallError("도매꾹 연결이 끝났어요. 다시 연결해 주세요");
+    return { ...c, sId: d.sId, renew: Number(d.sIdRenewDate) || c.renew };
+  },
+
+  // shortcut: 주문 전에 도매꾹 상품값이 올랐는지는 보지 않는다. 상품 조회 API 를 붙이면 max 로 막는다.
+  async order(c, l) {
+    if (!/^\d+$/.test(l.code)) throw new MallError("상품에 도매꾹 상품번호(숫자)를 넣어 주세요");
+    if (l.option && !/^\d{2}(_\d{2})*$/.test(l.option)) throw new MallError("도매꾹 옵션코드는 01 이나 01_03 처럼 넣어 주세요");
+    const r = l.recipient, [a1, a2] = splitAddress(r.address);
+    if (!/^\d{5}$/.test(r.postCode)) throw new MallError("받는 분 우편번호 5자리가 필요해요");
+    // 이름이 잘리면 배송이 틀어질 수 있는 주소만 막고, 나머지 글은 가이드의 최대 길이로 자른다.
+    if (a1.length > 200 || a2.length > 200) throw new MallError("받는 분 주소가 너무 길어요");
+    const send = (who: "P" | "S") => call("POST", {
+      ver: "4.3", mode: "setOrder", aid: c.apiKey, id: c.id, sId: c.sId, receipt: "0", notify: "false", market: c.market,
+      [`item[${l.code}]`]: `${c.market}||${who}||${l.option || "00"}|${l.qty}||${cut(l.orderNo, 256)}||${cut(r.memo ?? "", 256)}`,
+      deliinfo: [cut(r.name, 20), "", r.postCode, cut(a1, 200), cut(a2, 200), mobile(r.phone), "", cut(l.shop, 16)].join("|"),
+    });
+    // 배송비 방식은 상품마다 정해져 있고 틀리면 주문 없이 오류만 온다. 선결제가 아니면 무료배송으로. 착불은 고객이 돈을 내게 되어 넣지 않는다.
+    const d = await send("P").catch((e) => { if (/WHO_ERROR$/.test(e.dcode ?? "")) return send("S"); throw e; });
+    const o = Array.isArray(d.order) ? d.order[0] : d.order;
+    if (d.result !== "SUCCESS" || !o?.orderNo) throw new MallError("도매꾹이 주문번호를 주지 않았어요", true);
+    return String(o.orderNo);
+  },
+
+  async track(c, no) {
+    const d = await call("GET", { ver: "4.1", mode: "getOrderView", aid: c.apiKey, id: c.id, sId: c.sId, for: "buy", no });
+    const o = Array.isArray(d.items) ? d.items[0] : d.items;
+    if (!o) throw new MallError("도매꾹에서 주문을 찾지 못했어요");
+    return {
+      canceled: /^DENY/.test(o.statusMode ?? "") || /취소$/.test(o.status ?? ""),
+      carrier: String(o.delivery?.companyName ?? ""), num: String(o.delivery?.code ?? "").trim(),
+    };
+  },
+};

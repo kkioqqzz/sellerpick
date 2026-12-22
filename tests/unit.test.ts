@@ -53,3 +53,43 @@ describe("crypto", () => {
     expect(await verifyPassword("wrong", h)).toBe(false);
   });
 });
+
+describe("엑셀 발주서 읽기", async () => {
+  const fs = await import("node:fs");
+  const { guessColumns, normalizeCarrier, pickTracking, readBook, readTable, parseHtmlTables, encodeCp949, buildSheet } = await import("@/lib/order-sheet");
+  it("공급처·마켓 양식 칸 이름을 맞춘다", () => {
+    expect(guessColumns(["상품주문번호", "수령자명", "받는분 연락처", "우편번호", "주소", "상세주소", "옵션명", "수량", "배송메시지", "택배사코드", "", "판매자 상품코드", "주문자 연락처"]).map((c) => c.f))
+      .toEqual(["orderNo", "name", "phone", "zip", "addr", null, "option", "qty", "memo", "carrier", null, "code", "senderPhone"]);
+  });
+  it("택배사 이름·약칭·코드를 맞춘다", () => {
+    expect(["CJ", "대한통운", "CJ 대한통운(주)", "CJGLS", "04", "우체국", "EPOST", "HYUNDAI", "KGB", "몰라택배"].map(normalizeCarrier))
+      .toEqual(["CJ대한통운", "CJ대한통운", "CJ대한통운", "CJ대한통운", "CJ대한통운", "우체국택배", "우체국택배", "롯데택배", "로젠택배", null]);
+  });
+  it("CP949 CSV 를 쓰고 다시 읽는다, 머리줄 위 제목 줄은 건너뛴다", async () => {
+    const buf = encodeCp949("12월 발주 회신\r\n주문번호,송장번호\r\nA-1,1234 5678 9012\r\n");
+    expect(buf.includes(Buffer.from("c1d6b9aeb9f8c8a3", "hex"))).toBe(true); // "주문번호" CP949
+    const t = await readTable(buf, "a.csv");
+    expect(pickTracking(t, "한진택배")).toEqual([{ line: 3, orderNo: "A-1", tracking: "123456789012", carrierRaw: "", name: "", phone: "", carrier: "한진택배", bad: undefined }]);
+  });
+  it("관리자 화면이 내려 주는 xls 이름의 HTML 표와 TSV 도 읽는다", async () => {
+    const html = Buffer.from('<html><table><tr><th colspan="2">주문</th><th>송장번호</th></tr><tr><td>주문번호</td><td>택배사</td><td>송장번호</td></tr><tr><td>A&amp;1</td><td>한진</td><td>5555 6666 7777</td></tr></table></html>');
+    expect((await readBook(html, "order.xls")).sheets[0].rows[0]).toEqual(["주문", "", "송장번호"]);
+    expect(pickTracking(await readBook(html, "order.xls"))[0]).toMatchObject({ orderNo: "A&1", carrier: "한진택배", tracking: "555566667777" });
+    const tsv = await readBook(Buffer.from("주문번호\t택배사\t송장번호\nB-2\t롯데\t=\"0123456789\"\n"), "a.txt");
+    expect(pickTracking(tsv)[0]).toMatchObject({ orderNo: "B-2", tracking: "0123456789" });
+    expect(parseHtmlTables("<p>x</p>")).toEqual([]);
+  });
+  it("옛 xls 는 xlsx 로 바꿔 달라고 한다", async () => {
+    await expect(readBook(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]), "a.xls")).rejects.toThrow(/xlsx/);
+  });
+  it("비밀번호 걸린 xlsx 를 연다", async () => {
+    const locked = fs.readFileSync(new URL("./fixtures/sheets/locked-1234.xlsx", import.meta.url));
+    await expect(readBook(locked, "a.xlsx")).rejects.toThrow(/비밀번호를 넣고/);
+    await expect(readBook(locked, "a.xlsx", "0000")).rejects.toThrow(/맞지 않아요/);
+    expect(pickTracking(await readBook(locked, "a.xlsx", "1234"))[0]).toMatchObject({ orderNo: "TEST-1", carrier: "CJ대한통운", tracking: "601234567890" });
+  });
+  it("xlsx 의 긴 숫자 송장번호를 지수 표기 없이 읽는다", async () => {
+    const x = await buildSheet({ columns: [{ h: "주문번호", f: "orderNo" }, { h: "송장번호", f: "qty" }] }, [{ orderNo: "C-3", qty: 601234567890 }]);
+    expect((await readTable(x.data, "a.xlsx"))[1]).toEqual(["C-3", "601234567890"]);
+  });
+});

@@ -7,7 +7,7 @@ const { signUp } = await import("@/lib/auth");
 const { encrypt } = await import("@/lib/crypto");
 const { createManual } = await import("@/lib/products");
 const { createSupplier } = await import("@/lib/suppliers");
-const { approveOrders, listOrders, linkOrderProduct, submitTracking, syncOrders } = await import("@/lib/orders");
+const { runAutoOrder, listOrders, linkOrderProduct, submitTracking, syncOrders } = await import("@/lib/orders");
 const { coupangAuth, naverSign } = await import("@/lib/markets");
 
 afterAll(() => sql.end());
@@ -74,7 +74,7 @@ describe("쿠팡", () => {
     await linkOrderProduct(s, o.id, pid);
     expect((await withSeller(s, (tx) => tx`select * from product_links`))[0].market_goods_id).toBe("5005");
 
-    await approveOrders(s, "standard", [o.id]);
+    await runAutoOrder(s, "standard");
     [o] = await listOrders(s);
     await submitTracking(s, o.po_id!, "CJ대한통운", "6012-3456-7890");
     const inv = calls.find((c) => c.url.endsWith("/orders/invoices"))!.body;
@@ -102,7 +102,7 @@ describe("쿠팡", () => {
     expect(os.find((o) => o.temu_order_sn === "1-1")!.status).toBe("canceled");
     const live = os.find((o) => o.temu_order_sn === "2-1")!;
     await linkOrderProduct(s, live.id, pid);
-    await approveOrders(s, "standard", [live.id]);
+    await runAutoOrder(s, "standard");
     await submitTracking(s, (await listOrders(s)).find((o) => o.id === live.id)!.po_id!, "한진택배", "123456789012");
     const after = (await listOrders(s)).find((o) => o.id === live.id)!;
     expect([after.po_status, after.push_error]).toEqual(["push_failed", "쿠팡 송장 등록 실패: 송장번호 형식 오류"]);
@@ -140,7 +140,7 @@ describe("네이버 스마트스토어", () => {
     expect(o.platform).toBe("naver");
     expect(new Date(o.ship_by).toISOString()).toBe("2026-12-19T14:59:59.000Z"); // 네이버가 준 발송 기한
     await linkOrderProduct(s, o.id, pid);
-    await approveOrders(s, "standard", [o.id]);
+    await runAutoOrder(s, "standard");
     [o] = await listOrders(s);
     await submitTracking(s, o.po_id!, "롯데택배", "234567890123");
     const d = calls.find((c) => c.url.endsWith("/dispatch"))!.body.dispatchProductOrders[0];

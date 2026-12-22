@@ -1,11 +1,12 @@
 import { withSeller, type Tx } from "./db";
 import { hasFeature, type PlanId } from "./plans";
 
-// 3단계 자동화. 승인 모드로 시작해서, 결과를 본 공급사만 "믿고 맡김"으로 표시하고, 셀러가 각각 켠다.
+// 3단계 자동화. 발주서를 직접 보내며 시작해서, 결과를 본 공급사만 "믿고 맡김"으로 표시하고, 셀러가 각각 켠다.
 export type Automation = {
   auto_order: boolean; auto_pay: boolean; pay_per_order_limit_krw: number; pay_daily_limit_krw: number;
+  order_times: string[]; skip_holidays: boolean;
 };
-const DEFAULTS: Automation = { auto_order: false, auto_pay: false, pay_per_order_limit_krw: 100000, pay_daily_limit_krw: 500000 };
+const DEFAULTS: Automation = { auto_order: false, auto_pay: false, pay_per_order_limit_krw: 100000, pay_daily_limit_krw: 500000, order_times: [], skip_holidays: true };
 
 export async function automationOf(tx: Tx, sellerId: string): Promise<Automation> {
   const [a] = await tx<Automation[]>`select * from automation_settings where seller_id = ${sellerId}`;
@@ -14,14 +15,20 @@ export async function automationOf(tx: Tx, sellerId: string): Promise<Automation
 
 export const getAutomation = (sellerId: string) => withSeller(sellerId, (tx) => automationOf(tx, sellerId));
 
-export async function saveAutomation(sellerId: string, plan: PlanId, a: Automation) {
+export async function saveAutomation(sellerId: string, plan: PlanId, f: Omit<Automation, "order_times" | "skip_holidays"> & Partial<Automation>) {
+  const a = { ...DEFAULTS, ...f };
   if (a.auto_order && !hasFeature(plan, "autoOrder")) throw new Error("자동 발주는 프로 요금제에서 쓸 수 있어요");
   if (a.auto_pay && !hasFeature(plan, "autoPay")) throw new Error("자동 지급은 프로 요금제에서 쓸 수 있어요");
-  await withSeller(sellerId, (tx) => tx`
-    insert into automation_settings (seller_id, auto_order, auto_pay, pay_per_order_limit_krw, pay_daily_limit_krw)
-    values (${sellerId}, ${a.auto_order}, ${a.auto_pay}, ${a.pay_per_order_limit_krw}, ${a.pay_daily_limit_krw})
+  await withSeller(sellerId, async (tx) => {
+    // 이미 지난 시각으로 바꿔 저장해도 그 자리에서 나가지 않고 다음 시각부터.
+    await tx`update suppliers set last_scheduled_at = now()`;
+    await tx`
+    insert into automation_settings (seller_id, auto_order, auto_pay, pay_per_order_limit_krw, pay_daily_limit_krw, order_times, skip_holidays)
+    values (${sellerId}, ${a.auto_order}, ${a.auto_pay}, ${a.pay_per_order_limit_krw}, ${a.pay_daily_limit_krw}, ${a.order_times}, ${a.skip_holidays})
     on conflict (seller_id) do update set auto_order = excluded.auto_order, auto_pay = excluded.auto_pay,
-      pay_per_order_limit_krw = excluded.pay_per_order_limit_krw, pay_daily_limit_krw = excluded.pay_daily_limit_krw, updated_at = now()`);
+      pay_per_order_limit_krw = excluded.pay_per_order_limit_krw, pay_daily_limit_krw = excluded.pay_daily_limit_krw,
+      order_times = excluded.order_times, skip_holidays = excluded.skip_holidays, updated_at = now()`;
+  });
 }
 
 /** 믿고 맡김 표시. 그 공급사로 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있다. */
@@ -61,7 +68,8 @@ export async function autoPay(sellerId: string, plan: PlanId, orderIds: string[]
     await tx`select pg_advisory_xact_lock(hashtext(${"pay:" + sellerId}))`;
     const pos = await tx`
       select po.id, po.supplier_id, po.cost_krw, s.trusted from purchase_orders po join suppliers s on s.id = po.supplier_id
-      where po.order_id = any(${orderIds}::uuid[]) and po.payout_id is null and po.status <> 'canceled'`;
+      where po.order_id = any(${orderIds}::uuid[]) and po.payout_id is null and po.status <> 'canceled'
+        and s.mall_session_enc is null`; // 도매몰은 주문을 넣을 때 도매몰에서 바로 결제된다
     let paid = 0;
     for (const po of pos) {
       const [{ today }] = await tx`

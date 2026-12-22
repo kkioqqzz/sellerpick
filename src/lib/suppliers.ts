@@ -1,18 +1,21 @@
 import crypto from "node:crypto";
 import { sql, withSeller } from "./db";
 import { decrypt, encrypt, sha256 } from "./crypto";
+import type { Mall } from "./mall-base";
 
 export type ConnectType = "api" | "email" | "link";
 export const CONNECT_TYPES: Record<ConnectType, string> = {
   link: "공급사 전용 링크",
   email: "이메일 발주서",
-  api: "API 연동 도매몰",
+  api: "도매몰 자동 주문",
 };
 
 export type Supplier = {
   id: string; name: string; connect_type: ConnectType; contact_email: string | null; memo: string;
   link_token_enc: string | null; open_count: number; unpaid_krw: number;
   trusted: boolean; deposit_krw: number; claims_krw: number;
+  order_times: string[] | null;
+  mall: Mall | null; mall_session_enc: string | null; mall_error: string | null;
 };
 
 const newToken = () => {
@@ -43,6 +46,18 @@ export async function createSupplier(sellerId: string, f: { name: string; connec
   return withSeller(sellerId, async (tx) => (await tx`
     insert into suppliers (seller_id, name, connect_type, contact_email, memo, link_token_hash, link_token_enc)
     values (${sellerId}, ${f.name}, ${f.connectType}, ${f.email}, ${f.memo}, ${t.hash}, ${t.enc}) returning id`)[0].id as string);
+}
+
+/** 발주 메일 주소(쉼표로 여러 개)와 이 공급처만의 발주 시각(null 이면 전체 설정). */
+export async function setSupplierMail(sellerId: string, id: string, emails: string, times: string[] | null) {
+  const list = emails.split(/[,;\s]+/).filter(Boolean);
+  if (list.length > 5) throw new Error("메일 주소는 5개까지 넣을 수 있어요");
+  if (list.some((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))) throw new Error("이메일을 확인해 주세요");
+  await withSeller(sellerId, async (tx) => {
+    const [s] = await tx`select connect_type from suppliers where id = ${id}`;
+    if (s?.connect_type === "email" && !list.length) throw new Error("이메일 발주서 공급사는 이메일 주소가 필요해요");
+    await tx`update suppliers set contact_email = ${list.join(", ") || null}, order_times = ${times}, last_scheduled_at = now() where id = ${id}`;
+  });
 }
 
 export async function rotateLink(sellerId: string, id: string) {

@@ -4,7 +4,7 @@ import { withSeller } from "@/lib/db";
 import { balance } from "@/lib/credits";
 import { listProducts } from "@/lib/products";
 import { PLANS, hasFeature } from "@/lib/plans";
-import { listOrders, shipUrgency } from "@/lib/orders";
+import { listOrders, sheetGroups, shipUrgency } from "@/lib/orders";
 import { getAutomation } from "@/lib/automation";
 import { unreadHandoffs } from "@/lib/cs";
 import { won } from "@/components/ui";
@@ -15,8 +15,9 @@ const time = (d: Date) => new Date(d).toLocaleString("ko-KR", { timeZone: "Asia/
 // 첫 화면은 판 하나에 세 가지만: 지금 할 일 하나(나머지는 접어 둠), 테무 상품 현황, 자동화 상태 한 줄.
 export default async function Home() {
   const s = await requireSeller();
-  const [products, credits, orders, handoffs, auto, [conn]] = await Promise.all([
-    listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), hasFeature(s.plan, "orderSync") ? listOrders(s.id) : [],
+  const orderOn = hasFeature(s.plan, "orderSync");
+  const [products, credits, orders, sheets, handoffs, auto, [conn]] = await Promise.all([
+    listProducts(s.id), withSeller(s.id, (tx) => balance(tx, s.id)), orderOn ? listOrders(s.id) : [], orderOn ? sheetGroups(s.id) : [],
     unreadHandoffs(s.id), getAutomation(s.id),
     withSeller(s.id, (tx) => tx`
       select count(*)::int as n, max(last_sync_at) as last_sync_at, string_agg(platform || ': ' || last_sync_error, ' / ') as last_sync_error
@@ -24,6 +25,7 @@ export default async function Home() {
   ]);
   const payHolds = orders.filter((o) => o.pay_hold_reason && !o.payout_id && o.status === "ordered");
   const newOrders = orders.filter((o) => o.status === "new").length;
+  const unsent = sheets.reduce((n, g) => n + g.fresh, 0);
   const pushFailed = orders.filter((o) => o.po_status === "push_failed").length;
   const late = orders.filter((o) => shipUrgency(o) === "late").length;
   const soon = orders.filter((o) => shipUrgency(o) === "soon").length;
@@ -35,10 +37,11 @@ export default async function Home() {
 
   type Todo = { title: string; sub: string; href: string; cta: string };
   const todos: Todo[] = [
-    (late || soon) && { title: late ? "발송 기한 지난 주문" : "오늘 발송 마감", sub: late ? `${late}건이 테무 발송 기한을 넘겼어요${soon ? ` · 오늘 마감 ${soon}건` : ""}` : `${soon}건이 24시간 안에 발송돼야 해요`, href: "/orders", cta: "확인하기" },
+    (late || soon) && { title: late ? "발송 기한 지난 주문" : "오늘 발송 마감", sub: late ? `${late}건이 발송 기한을 넘겼어요${soon ? ` · 오늘 마감 ${soon}건` : ""}` : `${soon}건이 24시간 안에 발송돼야 해요`, href: "/orders", cta: "확인하기" },
     handoffs && { title: "고객 상담 답하기", sub: `${handoffs}건이 셀러님 답을 기다려요`, href: "/cs", cta: "답하기" },
     pushFailed && { title: "송장 다시 등록", sub: `판매처에 송장 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인하기" },
-    newOrders && { title: "새 주문 발주", sub: `${newOrders}건이 승인을 기다려요`, href: "/orders", cta: "발주하기" },
+    newOrders && { title: "공급처 정하기", sub: `공급처가 안 정해진 주문 ${newOrders}건`, href: "/orders", cta: "정하기" },
+    unsent && { title: "발주서 보내기", sub: `${sheets.filter((g) => g.fresh).map((g) => g.name).join(", ")} · ${unsent}건`, href: "/orders", cta: "보내기" },
     payHolds.length && { title: "보류된 지급 확인", sub: `${payHolds.length}건 · ${payHolds[0].pay_hold_reason}`,
       href: payHolds[0].supplier_id ? `/suppliers/${payHolds[0].supplier_id}` : "/orders", cta: "확인하기" },
     failed && { title: "업로드 실패 확인", sub: failed.title, href: `/products/${failed.id}`, cta: "확인하기" },

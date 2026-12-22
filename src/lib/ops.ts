@@ -62,7 +62,7 @@ export async function dailyMaintenance() {
     update orders o set recipient_enc = '', recipient_masked = '보관 기간 지나 지움', recipient_purged_at = now()
     where o.recipient_purged_at is null and o.ordered_at < now() - make_interval(days => ${PII_KEEP_DAYS})
       and (o.status in ('manual', 'canceled')
-        or exists (select 1 from purchase_orders po where po.order_id = o.id and po.status in ('pushed', 'canceled')))`;
+        or exists (select 1 from purchase_orders po where po.order_id = o.id and (po.status in ('pushed', 'canceled') or (o.platform = 'file' and po.status = 'shipped'))))`;
   const cs = await sql`
     delete from cs_conversations where status = 'closed' and updated_at < now() - make_interval(days => ${CS_KEEP_DAYS})`;
   return { plansExpired: expired.length, sessionsDeleted: sessions.count, recipientsPurged: purged.count, csDeleted: cs.count };

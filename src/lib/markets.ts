@@ -1,43 +1,21 @@
 import crypto from "node:crypto";
+import { decrypt, encrypt } from "./crypto";
+import { withSeller } from "./db";
 import bcrypt from "bcryptjs";
+import { appCreds, confirmShipment, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds } from "./temu";
 import {
-  appCreds, confirmShipment, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds,
-} from "./temu";
+  FORMS, MarketError, carrierCode, kstDay, kstIso, ready, type KeyPlatform, type MarketOrderLine, type OpenOrder, type Platform, type Shipment,
+} from "./market-base";
+import { auction, cafe24, cafe24Exchange, elevenst, gmarket, kakao, playauto, toss } from "./markets-more";
 
-// 판매처(테무·쿠팡·네이버 스마트스토어)를 같은 모양으로 다룬다: 새 주문 가져오기, 취소 확인, 송장 등록.
+// 판매처를 같은 모양으로 다룬다: 새 주문 가져오기, 취소 확인, 송장 등록. 여기는 테무·쿠팡·네이버, 나머지는 markets-more.ts.
 // 모두 각 판매처의 공식 판매자 API를 쓴다(로그인 화면을 대신 여는 방식 아님).
 
-export const PLATFORMS = { temu: "테무", coupang: "쿠팡", naver: "스마트스토어" } as const;
-export type Platform = keyof typeof PLATFORMS;
+export { PLATFORMS, type MarketOrderLine, type Platform } from "./market-base";
 
-export type CoupangCreds = { vendorId: string; accessKey: string; secretKey: string };
-export type NaverCreds = { clientId: string; clientSecret: string };
-export type MarketCreds =
-  | { platform: "temu"; creds: TemuCreds }
-  | { platform: "coupang"; creds: CoupangCreds }
-  | { platform: "naver"; creds: NaverCreds };
-
-/** 판매처에서 가져온 주문 한 줄. ref 는 송장 등록·취소 확인 때 다시 쓰는 판매처 쪽 번호들. */
-export type MarketOrderLine = {
-  parentOrderSn: string; orderSn: string; goodsId: string | null; skuId: string | null;
-  goodsName: string; spec: string; quantity: number; orderedAt: Date; shipBy: Date | null;
-  recipient: Recipient; ref: Record<string, string | number>;
-};
-export type OpenOrder = { orderSn: string; parentOrderSn: string; ref: Record<string, any> };
-export type Shipment = OpenOrder & { goodsId: string | null; skuId: string | null; quantity: number; carrier: string; trackingNumber: string };
-
-// 쿠팡·네이버 택배사 코드(네이버 커머스API 발송 처리 문서의 코드표. 쿠팡도 같은 코드를 씀 — 쿠팡은 KDEXP만 문서 예시로 확인).
-export const CARRIER_CODES: Record<string, string> = {
-  CJ대한통운: "CJGLS", 한진택배: "HANJIN", 롯데택배: "HYUNDAI", 우체국택배: "EPOST", 로젠택배: "KGB", 경동택배: "KDEXP",
-  대신택배: "DAESIN", 일양로지스: "ILYANG", 합동택배: "HDEXP", CU편의점택배: "CUPARCEL", "GS Postbox": "CVSNET",
-};
-const carrierCode = (name: string) => {
-  const c = CARRIER_CODES[name];
-  if (!c) throw new Error(`택배사 "${name}" 코드를 찾지 못했어요`);
-  return c;
-};
-
-class MarketError extends Error {}
+type CoupangCreds = { vendorId: string; accessKey: string; secretKey: string };
+type NaverCreds = { clientId: string; clientSecret: string };
+export type MarketCreds = { platform: Exclude<Platform, "file">; creds: any };
 
 // ── 쿠팡 (Wing 오픈API, HMAC 서명) ──
 
@@ -67,10 +45,13 @@ async function coupangCall<T = any>(c: CoupangCreds, method: string, path: strin
   return j as T;
 }
 
-const kstDay = (d: Date) => new Date(d.getTime() + 9 * 36e5).toISOString().slice(0, 10);
 const ordersheets = (c: CoupangCreds, v: "v4" | "v5") => `/v2/providers/openapi/apis/api/${v}/vendors/${c.vendorId}/ordersheets`;
 
-const coupang = {
+const coupang: Adapter = {
+  check: (c: CoupangCreds) => coupangCall(c, "GET", ordersheets(c, "v5"), { query: {
+    createdAtFrom: `${kstDay(new Date(Date.now() - 864e5))}+09:00`, createdAtTo: `${kstDay(new Date())}+09:00`, status: "ACCEPT", maxPerPage: 1,
+  } }),
+
   /** 결제완료(ACCEPT)·상품준비중(INSTRUCT) 발주서를 가져오고, 결제완료는 상품준비중으로 넘긴다(그래야 송장을 올릴 수 있음). */
   async fetchNew(c: CoupangCreds, since: Date): Promise<MarketOrderLine[]> {
     const lines: MarketOrderLine[] = [], accept: number[] = [];
@@ -91,7 +72,7 @@ const coupang = {
               goodsId: String(it.sellerProductId ?? it.vendorItemId), skuId: String(it.vendorItemId),
               goodsName: it.sellerProductName || it.vendorItemName, spec: it.sellerProductItemName || it.vendorItemName || "",
               quantity: qty, orderedAt: new Date(o.orderedAt ?? o.paidAt ?? Date.now()), shipBy: null,
-              recipient: { name: rc.name ?? "", phone: rc.safeNumber ?? "", postCode: rc.postCode ?? "", address: [rc.addr1, rc.addr2].filter(Boolean).join(" ") },
+              recipient: { name: rc.name ?? "", phone: rc.safeNumber ?? "", postCode: rc.postCode ?? "", address: [rc.addr1, rc.addr2].filter(Boolean).join(" "), memo: o.parcelPrintMessage || undefined },
               ref: { shipmentBoxId: o.shipmentBoxId, orderId: o.orderId, vendorItemId: it.vendorItemId },
             });
           }
@@ -127,7 +108,7 @@ const coupang = {
       vendorId: c.vendorId,
       orderSheetInvoiceApplyDtos: [{
         shipmentBoxId: s.ref.shipmentBoxId, orderId: s.ref.orderId, vendorItemId: s.ref.vendorItemId,
-        deliveryCompanyCode: carrierCode(s.carrier), invoiceNumber: s.trackingNumber,
+        deliveryCompanyCode: carrierCode("쿠팡", s.carrier), invoiceNumber: s.trackingNumber,
         splitShipping: false, preSplitShipped: false, estimatedShippingDate: "",
       }],
     } });
@@ -172,7 +153,6 @@ async function naverCall<T = any>(c: NaverCreds, method: string, path: string, o
   return j as T;
 }
 
-const kstIso = (d: Date) => new Date(d.getTime() + 9 * 36e5).toISOString().replace("Z", "+09:00");
 const naverDetails = async (c: NaverCreds, ids: string[]) => {
   const out: any[] = [];
   for (let i = 0; i < ids.length; i += 300) {
@@ -182,7 +162,9 @@ const naverDetails = async (c: NaverCreds, ids: string[]) => {
   return out;
 };
 
-const naver = {
+const naver: Adapter = {
+  check: (c: NaverCreds) => { naverTokens.delete(c.clientId); return naverToken(c); },
+
   /** 변경 내역에서 결제완료(PAYED) 상품주문을 모아 상세를 받고, 발주 확인까지 해 둔다. 조회는 24시간 단위. */
   async fetchNew(c: NaverCreds, since: Date): Promise<MarketOrderLine[]> {
     const ids = new Set<string>();
@@ -208,7 +190,7 @@ const naver = {
         skuId: p.optionCode ? String(p.optionCode) : null, goodsName: p.productName, spec: p.productOption || "기본",
         quantity: p.remainQuantity ?? p.quantity, orderedAt: new Date(order.paymentDate ?? order.orderDate),
         shipBy: p.shippingDueDate ? new Date(p.shippingDueDate) : null,
-        recipient: { name: a.name ?? "", phone: a.tel1 ?? "", postCode: a.zipCode ?? "", address: [a.baseAddress, a.detailedAddress].filter(Boolean).join(" ") },
+        recipient: { name: a.name ?? "", phone: a.tel1 ?? "", postCode: a.zipCode ?? "", address: [a.baseAddress, a.detailedAddress].filter(Boolean).join(" "), memo: p.shippingMemo || undefined },
         ref: { productOrderId: String(p.productOrderId) },
       };
     });
@@ -222,7 +204,7 @@ const naver = {
 
   async ship(c: NaverCreds, s: Shipment) {
     const r = await naverCall(c, "POST", "/v1/pay-order/seller/product-orders/dispatch", { body: { dispatchProductOrders: [{
-      productOrderId: s.ref.productOrderId, deliveryMethod: "DELIVERY", deliveryCompanyCode: carrierCode(s.carrier),
+      productOrderId: s.ref.productOrderId, deliveryMethod: "DELIVERY", deliveryCompanyCode: carrierCode("스마트스토어", s.carrier),
       trackingNumber: s.trackingNumber, dispatchDate: kstIso(new Date()),
     }] } });
     const fail = r.data?.failProductOrderInfos?.[0];
@@ -232,7 +214,7 @@ const naver = {
 
 // ── 테무 (기존 temu.ts 를 같은 모양으로) ──
 
-const temu = {
+const temu: Adapter = {
   async fetchNew(c: TemuCreds, since: Date): Promise<MarketOrderLine[]> {
     const lines = await fetchUnshippedOrders(c, since);
     const recipients = new Map<string, Recipient>();
@@ -248,39 +230,44 @@ const temu = {
   },
 };
 
-const ADAPTERS = { temu, coupang, naver } as const;
+type Adapter = {
+  fetchNew: (c: any, since: Date) => Promise<MarketOrderLine[]>;
+  canceled: (c: any, open: OpenOrder[]) => Promise<Set<string>>;
+  ship: (c: any, s: Shipment) => Promise<void>;
+  /** 연결 저장 전 확인. 틀리면 판매처 오류를 그대로 던진다. */
+  check?: (c: any) => Promise<unknown>;
+};
+const ADAPTERS: Record<MarketCreds["platform"], Adapter> = {
+  temu, coupang, naver, toss, gmarket, auction, elevenst, kakao, cafe24, playauto,
+};
 
 /** 판매처별로 같은 이름의 함수를 부른다. */
 export const market = {
-  fetchNew: (m: MarketCreds, since: Date) => (ADAPTERS[m.platform].fetchNew as (c: any, s: Date) => Promise<MarketOrderLine[]>)(m.creds, since),
-  canceled: (m: MarketCreds, open: OpenOrder[]) => (ADAPTERS[m.platform].canceled as (c: any, o: OpenOrder[]) => Promise<Set<string>>)(m.creds, open),
-  ship: (m: MarketCreds, s: Shipment) => (ADAPTERS[m.platform].ship as (c: any, s: Shipment) => Promise<void>)(m.creds, s),
+  fetchNew: (m: MarketCreds, since: Date) => ADAPTERS[m.platform].fetchNew(m.creds, since),
+  canceled: (m: MarketCreds, open: OpenOrder[]) => ADAPTERS[m.platform].canceled(m.creds, open),
+  ship: (m: MarketCreds, s: Shipment) => ADAPTERS[m.platform].ship(m.creds, s),
 };
 
 /** 저장된 연결 한 줄 → 실제 호출에 쓸 인증 정보. 테스트 모드거나 정보가 모자라면 null. */
-export function credsOf(conn: { platform: Platform; test_mode: boolean; access_token: string | null; creds: any }): MarketCreds | null {
+export function credsOf(conn: { platform: MarketCreds["platform"]; test_mode: boolean; access_token: string | null; creds: any }): MarketCreds | null {
   if (conn.test_mode) return null;
-  if (conn.platform === "temu") {
-    const c = conn.access_token ? appCreds(conn.access_token) : null;
-    return c && { platform: "temu", creds: c };
-  }
-  if (conn.platform === "coupang") {
-    const c = conn.creds as CoupangCreds | null;
-    return c?.vendorId && c.accessKey && c.secretKey ? { platform: "coupang", creds: c } : null;
-  }
-  const c = conn.creds as NaverCreds | null;
-  return c?.clientId && c.clientSecret ? { platform: "naver", creds: c } : null;
+  const creds = conn.platform === "temu" ? conn.access_token && appCreds(conn.access_token) : conn.creds && ready(conn.platform, conn.creds);
+  return creds ? { platform: conn.platform, creds } : null;
 }
 
-/** 연결 저장 전 확인: 쿠팡은 최근 발주서 한 쪽, 네이버는 토큰 발급. 틀리면 판매처 오류를 그대로 보여 준다. */
-export async function checkMarket(platform: "coupang" | "naver", creds: Record<string, string>) {
-  if (platform === "naver") {
-    naverTokens.delete(creds.clientId);
-    await naverToken(creds as NaverCreds);
-    return;
-  }
-  const c = creds as CoupangCreds;
-  await coupangCall(c, "GET", ordersheets(c, "v5"), { query: {
-    createdAtFrom: `${kstDay(new Date(Date.now() - 864e5))}+09:00`, createdAtTo: `${kstDay(new Date())}+09:00`, status: "ACCEPT", maxPerPage: 1,
-  } });
+/** 연결 저장 전 확인: 가벼운 조회나 토큰 발급을 한 번 해 본다. */
+export async function checkMarket(platform: KeyPlatform, creds: Record<string, string>) {
+  const c = ready(platform, creds);
+  if (!c) throw new Error(FORMS[platform].pending ?? "실제로 연결하려면 칸을 모두 채워 주세요");
+  await ADAPTERS[platform].check?.(c);
 }
+
+/** 살아 있는 카페24 토큰. 2시간짜리라 다 되면 갱신하고, 갱신 토큰도 바뀌므로 줄을 잠그고 바로 저장한다. */
+export const cafe24Token = (sellerId: string) => withSeller(sellerId, async (tx) => {
+  const [r] = await tx`select creds_enc from store_connections where platform = 'cafe24' for update`;
+  const c = JSON.parse(decrypt(r.creds_enc));
+  if (c.accessUntil > Date.now() + 6e5) return c.accessToken as string;
+  const next = await cafe24Exchange(c.mallId, { refreshToken: c.refreshToken });
+  await tx`update store_connections set creds_enc = ${encrypt(JSON.stringify(next))}, updated_at = now() where platform = 'cafe24'`;
+  return next.accessToken;
+});

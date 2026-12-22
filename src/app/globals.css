@@ -80,6 +80,11 @@ a.row:hover, button.row:hover { background: var(--card2); }
 .dot.blue::before { background: var(--sky); }
 .dot.red::before, .st.wait::before { width: 14px; height: 13px; border-radius: 0; background: var(--red); -webkit-mask: var(--tri) center/contain no-repeat; mask: var(--tri) center/contain no-repeat; }
 
+/* 접히는 카드 */
+.fold > summary { display: flex; align-items: center; justify-content: space-between; min-height: 28px; font-size: 17px; cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold[open] > summary { margin-bottom: 12px; }
+
 /* 안내 상자 */
 .alert, .note, .notice { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); background: var(--bg2); color: var(--ink2); padding: 16px; border-radius: var(--r-row); margin-bottom: 12px; font-size: 14px; }
 .alert, .notice.bad { border-color: var(--bad-line); background: var(--bad-bg); }
@@ -301,3 +306,19 @@ td.num { text-align: right; }
 .swatches button { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line2); cursor: pointer; padding: 0; }
 .swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
 .swatches.fonts button { width: 44px; height: 44px; border-radius: 14px; background: var(--card2); color: var(--ink); font-size: 22px; line-height: 1; }
+
+/* 엑셀 발주서: 공급처 카드, 송장 파일 올리기 줄 */
+.sheet .actions { margin-top: 12px; }
+.upline { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1.5px dashed var(--line); border-radius: var(--r-card); }
+.upline .t { flex: 1; min-width: 0; }
+.upline .t b { display: block; font-weight: 600; }
+.upline .t small { display: block; font-size: 13px; color: var(--sub); margin-top: 2px; }
+.btn .i { width: 18px; height: 18px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font: inherit; font-size: 13px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip small { color: var(--sub); font-size: 11px; }
+.chip:active, .copy:active { transform: scale(0.98); }
+.copy { all: unset; cursor: pointer; border-radius: 6px; position: relative; }
+.copy:hover { background: var(--line2); }
+.copy:focus-visible, .chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.copied { margin-left: 6px; font-size: 11px; color: var(--brand-text); }
