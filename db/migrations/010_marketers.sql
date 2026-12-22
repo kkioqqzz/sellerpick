@@ -5,7 +5,7 @@ create table marketers (
   name text not null,
   code text not null unique check (code ~ '^[a-z0-9-]{3,20}$'), -- 링크 끝 글자 = 추천 코드 = 로그인 아이디
   fixed_rate integer check (fixed_rate between 1 and 50),       -- null 이면 결제 셀러 수에 따른 기본 단계
-  discount_pct integer not null default 10 check (discount_pct between 0 and 50), -- 이 링크·코드로 가입한 셀러의 첫 요금제 결제 할인
+  discount_pct integer not null default 30 check (discount_pct between 0 and 50), -- 이 링크·코드로 가입한 셀러의 첫 요금제 결제 할인
   active boolean not null default true,
   password_hash text,
   setup_token_hash text unique,                                  -- 비밀번호 정하는 링크(한 번만)

@@ -31,17 +31,17 @@ describe("추천 코드 할인", () => {
     const byLink = await seller("", "sale.tiktok"), byCode = await seller("SALE"), plain = await seller();
     await M.setMarketerDiscount(id, 20);
     const later = await seller("sale");
-    expect(await Promise.all([byLink, byCode, plain, later].map(P.firstDiscount))).toEqual([10, 10, 0, 20]);
-    expect([P.discounted(39000, 10), P.discounted(79000, 10), P.discounted(39000, 0), P.discounted(39000, 33)]).toEqual([35100, 71100, 39000, 26130]);
+    expect(await Promise.all([byLink, byCode, plain, later].map(P.firstDiscount))).toEqual([30, 30, 0, 20]);
+    expect([P.discounted(39000, 30), P.discounted(79000, 30), P.discounted(39000, 0), P.discounted(39000, 33)]).toEqual([27300, 55300, 39000, 26130]);
 
     await P.recordPayment(byLink, "credit", 10000); // 크레딧 충전은 첫 결제로 치지 않는다
-    expect(await P.firstDiscount(byLink)).toBe(10);
-    await P.recordPayment(byLink, "plan", 35100);
+    expect(await P.firstDiscount(byLink)).toBe(30);
+    await P.recordPayment(byLink, "plan", 27300);
     expect(await P.firstDiscount(byLink)).toBe(0);
-    expect((await row(id, P.today().slice(0, 7))).net).toBe(9090 + 31909); // 할인된 금액에서 부가세를 뺀다
+    expect((await row(id, P.today().slice(0, 7))).net).toBe(9090 + 24818); // 할인된 금액에서 부가세를 뺀다
     const [p] = await sql`select id from payments where seller_id = ${byLink} and kind = 'plan'`;
-    await P.refundPayment(p.id, 35100); // 전액 환불하면 할인이 다시 살아난다
-    expect(await P.firstDiscount(byLink)).toBe(10);
+    await P.refundPayment(p.id, 27300); // 전액 환불하면 할인이 다시 살아난다
+    expect(await P.firstDiscount(byLink)).toBe(30);
 
     await M.setSignupExcluded(id, byCode, true); // 본인 계정으로 드러나면 할인도 없다
     expect(await P.firstDiscount(byCode)).toBe(0);

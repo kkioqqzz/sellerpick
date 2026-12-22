@@ -14,7 +14,7 @@ export const taxOf = (won: number) => {
   return income + Math.floor(income / 100) * 10;
 };
 
-/** 할인된 요금(10원 미만 버림). 39,000원 10% → 35,100원 */
+/** 할인된 요금(10원 미만 버림). 39,000원 30% → 27,300원 */
 export const discounted = (won: number, pct: number) => Math.floor((won * (100 - pct)) / 1000) * 10;
 /** 지금 받을 수 있는 첫 결제 할인율. 요금제를 한 번이라도 결제했거나(전액 환불은 빼고) 정산에서 뺀 계정이면 0. */
 export const discountOf = (sellerId: ReturnType<typeof sql>) => sql`coalesce((
