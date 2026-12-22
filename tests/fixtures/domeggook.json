@@ -1,0 +1,420 @@
+{
+ "출처": "openapi.domeggook.com 문서의 응답 예시(주문상세 4.1, 상품상세 4.6, 주문옵션 가격 확인)",
+ "order": {
+  "domeggook": {
+   "items": [
+    {
+     "orderNo": "OR1234567",
+     "orderUid": "1345ABVC",
+     "orderQty": "4",
+     "orderAmtPay": 115936,
+     "orderAmount": 115936,
+     "status": "배송중",
+     "statusMode": "WAITOK",
+     "orderMemo": "",
+     "item": {
+      "no": "1234567",
+      "title": "테스트",
+      "market": "dome"
+     },
+     "pay": {
+      "payAmount": "115936",
+      "method": "현금성e-money",
+      "datePay": "1783907490",
+      "payInfo": {
+       "payMethodAmount": "0",
+       "pg": 115936,
+       "point": 0
+      }
+     },
+     "sellerInfo": {
+      "sellerId": "test",
+      "sellerName": "주식회사지앤지커머스",
+      "sellerMail": "test@g****k.com",
+      "sellerPhone": "010-1234-****"
+     },
+     "buyerInfo": {
+      "buyerId": "testbuyercom",
+      "buyerName": "테**",
+      "buyerPhone": "--",
+      "buyerMobile": "010-12343-****",
+      "buyerMail": "test@g****k.com"
+     },
+     "consumer": {
+      "name": "테스터",
+      "phone": "02--",
+      "mobile": "010-1111-1111",
+      "zipcode": "07361",
+      "address": "서울 영등포구 가마산로",
+      "addr1": "서울 영등포구 가마산로",
+      "addr2": "33",
+      "deliReq": "",
+      "shopName": ""
+     },
+     "delivery": {
+      "method": "택배",
+      "who": "무료배송",
+      "fee": "0",
+      "company": "HANJIN",
+      "companyName": "한진택배",
+      "code": "1234",
+      "date": 0,
+      "dateStart": "1783907684",
+      "dateSellerChk": "1783907652",
+      "dateDeliArrive": "0",
+      "itemPeriodDeli": "0",
+      "fromOversea": "false",
+      "reqCcno": "false",
+      "hardshipDeliAmt": 0
+     },
+     "selectOpt": {
+      "opt": [
+       {
+        "name": "녹색 L",
+        "add": 0,
+        "price": 28984,
+        "amt": 57968,
+        "qty": "2",
+        "code": "01"
+       },
+       {
+        "name": "녹색 XL",
+        "add": 0,
+        "price": 28984,
+        "amt": 57968,
+        "qty": "2",
+        "code": "02"
+       }
+      ]
+     },
+     "isBack": "false",
+     "log": "2026/07/13 10:54:45 : 상품배송시작 \n2026/07/13 10:54:12 : 발주확인 \n2026/07/13 10:51:31 : 결제완료 \n2026/07/13 10:51:31 : e-money결제 115,936원 \n2026/07/13 10:51:31 : 주문정보입력 \n",
+     "date": "2026-07-13 10:51:30"
+    }
+   ]
+  }
+ },
+ "item": {
+  "domeggook": {
+   "basis": {
+    "no": 12345678,
+    "status": "판매중",
+    "title": "샐러드 드레싱 285g",
+    "keywords": {
+     "kw": [
+      "샘플키워드1",
+      "샘플키워드2",
+      "샘플키워드3",
+      "샘플키워드4"
+     ]
+    },
+    "section": "직접판매",
+    "nego": "disable",
+    "adult": "false",
+    "dateStart": "2024-01-01 00:00:00",
+    "dateEnd": "2027-12-31 23:59:59",
+    "dateReg": "2024-01-01 10:00:00",
+    "secretItem": "공개",
+    "tax": "과세상품"
+   },
+   "price": {
+    "dome": "3960",
+    "supply": "3960",
+    "labeledPrice": {
+     "useLabeledPrice": true,
+     "totalCapacity": 285,
+     "labeledCapacity": 100,
+     "labeledUnit": "g",
+     "unitPrice": {
+      "dome": "100g당 1389원",
+      "supply": "100g당 1389원"
+     }
+    }
+   },
+   "qty": {
+    "inventory": "100",
+    "domeMoq": "2",
+    "domeUnit": 1,
+    "supplyUnit": 1
+   },
+   "deli": {
+    "method": "택배",
+    "pay": "선결제",
+    "dome": {
+     "type": "고정배송비",
+     "fee": "4000"
+    },
+    "supply": {
+     "pay": "선결제",
+     "type": "고정배송비",
+     "fee": 4000
+    },
+    "wating": "2일이상 소요",
+    "periodDeli": "2",
+    "sendAvg": "1.0",
+    "fastDeli": "false",
+    "merge": {
+     "enable": "y"
+    },
+    "shippingArea": 10000,
+    "feeExtra": {
+     "jeju": "4000",
+     "islands": "5000",
+     "useDeliPro": "true"
+    },
+    "fromOversea": "false",
+    "reqCcno": "false"
+   },
+   "channel": {
+    "dome": "true",
+    "supply": "true"
+   },
+   "thumb": {
+    "small": "https://example.com/images/sample_150.jpg",
+    "large": "https://example.com/images/sample_330.jpg",
+    "original": "https://example.com/images/sample_760.jpg",
+    "smallPng": "https://example.com/images/sample_150.png",
+    "largePng": "https://example.com/images/sample_330.png",
+    "hash": "sample_hash",
+    "lastUpdate": "2024-01-01 10:00:00"
+   },
+   "selectOpt": null,
+   "seller": {
+    "id": "sample_seller",
+    "nick": "샘플공급사",
+    "type": "일반과세자",
+    "rank": "1",
+    "power": "false",
+    "good": "true",
+    "global": "false",
+    "score": {
+     "avg": "99%",
+     "cnt": 22
+    },
+    "company": {
+     "name": "샘플 주식회사",
+     "boss": "샘플대표",
+     "cno": "000-00-00000",
+     "addr": "서울특별시 샘플구 샘플로 123",
+     "phone": "010-0000-0000"
+    }
+   },
+   "benefits": {
+    "sellerPoint": {
+     "type": "none"
+    }
+   },
+   "detail": {
+    "size": "1",
+    "weight": "1",
+    "country": "상세정보별도표기",
+    "manufacturer": "샘플 제조사",
+    "model": "-",
+    "oversea": "true",
+    "itemCustomCode": "SAMPLE-001",
+    "infoDuty": {
+     "type": "가공식품",
+     "item": [
+      {
+       "type": "item",
+       "name": "제품명",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "식품의 유형",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "생산자 및 소재지",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "제조연월일, 소비기한 또는 품질유지기한",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "포장단위별 내용물의 용량(중량), 수량",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "원재료명 및 함량",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "영양성분",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "유전자변형식품에 해당하는 경우의 표시",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "소비자안전을 위한 주의사항",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "수입신고 필 유무",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "item",
+       "name": "소비자상담 관련 전화번호",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "transaction",
+       "name": "청약철회 및 계약의 해제에 관한 사항",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "transaction",
+       "name": "재화 등의 교환/반품/보증과 그 대금 환불 및 환불의 지연에 따른 배상급 지급의 조건/절차",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "transaction",
+       "name": "소비자피해보상의 처리, 재화 등에 대한 불만 처리 및 소비자와 사업자 사이의 분쟁처리에 관한 사항",
+       "desc": "상세정보 별도표기"
+      },
+      {
+       "type": "transaction",
+       "name": "거래에 관한 약관의 내용 또는 확인할 수 있는 방법",
+       "desc": "상세정보 별도표기"
+      }
+     ]
+    }
+   },
+   "category": {
+    "parents": {
+     "elem": [
+      {
+       "name": "식품",
+       "code": "16_00_00_00_00",
+       "depth": 1
+      },
+      {
+       "name": "소스/드레싱",
+       "code": "16_11_00_00_00",
+       "depth": 2
+      }
+     ]
+    },
+    "current": {
+     "name": "기타소스/드레싱",
+     "code": "16_11_11_00_00",
+     "depth": 3
+    }
+   },
+   "return": {
+    "addr": {
+     "no": "10000",
+     "zipcode": "00000",
+     "address1": "서울특별시 영등포구 샘플로 123",
+     "address2": "2층",
+     "phone": "",
+     "mobile": ""
+    },
+    "deliAmt": 4000,
+    "deliAmtDouble": "true"
+   },
+   "event": {
+    "join": "",
+    "packDeli": "false"
+   },
+   "etc": {
+    "showByMailzine": "false",
+    "connectStompApi": "false",
+    "denyMarket": "false"
+   }
+  }
+ },
+ "selectOpt": {
+  "type": "combination",
+  "optSort": "DA",
+  "data": {
+   "00_00": {
+    "name": "빨강/L",
+    "dom": 1,
+    "domPrice": 0,
+    "sam": 1,
+    "sup": 1,
+    "samPrice": 0,
+    "supPrice": 0,
+    "qty": 100,
+    "hid": 0
+   },
+   "00_01": {
+    "name": "빨강/XL",
+    "dom": 1,
+    "domPrice": 0,
+    "sam": 1,
+    "sup": 1,
+    "samPrice": 0,
+    "supPrice": 0,
+    "qty": 200,
+    "hid": 0
+   },
+   "01_00": {
+    "name": "노랑/L",
+    "dom": 1,
+    "domPrice": 100,
+    "sam": 1,
+    "sup": 1,
+    "samPrice": 0,
+    "supPrice": 0,
+    "qty": 100,
+    "hid": 0
+   },
+   "01_01": {
+    "name": "노랑/XL",
+    "dom": 1,
+    "domPrice": 100,
+    "sam": 1,
+    "sup": 1,
+    "samPrice": 0,
+    "supPrice": 0,
+    "qty": 50,
+    "hid": 0
+   },
+   "02_00": {
+    "name": "블랙/L",
+    "dom": 1,
+    "domPrice": 200,
+    "sam": 1,
+    "sup": 1,
+    "samPrice": 0,
+    "supPrice": 0,
+    "qty": 50,
+    "hid": 0
+   },
+   "02_01": {
+    "name": "블랙/XL",
+    "dom": 1,
+    "domPrice": 200,
+    "sam": 1,
+    "sup": 1,
+    "samPrice": 0,
+    "supPrice": 0,
+    "qty": 0,
+    "hid": 2
+   }
+  }
+ },
+ "keyError": {
+  "errors": {
+   "code": "20",
+   "message": "API 인증 실패",
+   "dcode": "NOT_REGISTED_KEY",
+   "dmessage": "등록되지 않은 API KEY 입니다"
+  }
+ }
+}

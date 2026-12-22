@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ["npm run typecheck", "npm test", "npm run build"]
+    name: ${{ matrix.run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: sellerpick, POSTGRES_PASSWORD: sellerpick, POSTGRES_DB: sellerpick_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U sellerpick" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://sellerpick:sellerpick@localhost:5432/sellerpick_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: ${{ matrix.run }}
