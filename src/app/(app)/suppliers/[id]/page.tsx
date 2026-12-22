@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
 import { requireSeller } from "@/lib/auth";
 import { CONNECT_TYPES, getSupplier, linkUrl } from "@/lib/suppliers";
+import { MALLS } from "@/lib/mall-base";
 import { listClaims, listPayouts, openPurchaseOrders } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import {
-  addDepositAction, connectMallAction, mallOrderNoAction, mailSheetAction, markPaidAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction,
+  addDepositAction, connectMallAction, mailSheetAction, mallOrderAction, markPaidAction, placeMallAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction,
   sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction,
 } from "../../../actions";
 import { DEFAULT_TEMPLATE, FIELDS, FORMATS } from "@/lib/order-sheet";
@@ -29,6 +30,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
   const t = custom ?? DEFAULT_TEMPLATE;
   const pro = hasFeature(s.plan, "autoOrder");
   const waiting = open.filter((o) => o.status === "sent");
+  const fresh = waiting.filter((o) => !o.is_test && !o.sheet_sent_at);
   const link = linkUrl(sup);
 
   return (
@@ -42,25 +44,39 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         paid: "지급 완료로 표시했어요.", tracked: "송장을 넣었어요.", trusted: "바꿨어요.", deposited: "예치금을 기록했어요.",
         resolved: "환급을 정리했어요.", template: "발주서 양식을 바꿨어요. 다음 발주서부터 이 칸대로 나가요.", mailed: "발주서를 메일로 보냈어요.",
         filed: "송장 파일을 넣고 판매처에 등록했어요.", mailSaved: "발주 메일을 저장했어요.", copied: "복사했어요.",
-        mallOn: "도매꾹에 연결했어요.", mallOff: "도매꾹 연결을 끊었어요.", mallNo: "주문번호를 적었어요. 송장이 나오면 자동으로 가져와요.",
+        mallOn: "도매몰에 연결했어요.", mallOff: "도매몰 연결을 끊었어요.", mallPlaced: "도매몰에 주문을 넣었어요. 송장이 나오면 자동으로 가져와요.", mallSaved: "저장했어요.",
       }} />
 
       {sup.connect_type === "api" && (
         <div className="sec" id="mall">
-          <h2>도매꾹 연결 <small>{sup.mall_session_enc ? "연결됨" : "연결 전"}</small></h2>
+          <h2>도매몰 연결 <small>{sup.mall_session_enc ? `${MALLS[sup.mall!]} 연결됨` : "연결 전"}</small></h2>
           {sup.mall_error && <div className="notice bad" role="alert"><I name="alert" /><span>{sup.mall_error}</span></div>}
-          <form action={connectMallAction.bind(null, sup.id)} className="panel">
-            <div>
-              <p className="sub small">도매꾹 <a href="https://mobile.domeggook.com/privateAPI/management" target="_blank" rel="noreferrer">Private API 관리</a>에서 로그인·구매관리 권한을 신청하고 승인받은 뒤 연결해 주세요. 도매꾹이 정한 공식 방법이고, 비밀번호는 연결할 때 한 번만 쓰고 저장하지 않아요. 30일마다 다시 연결해야 할 수 있어요.</p>
-              <label htmlFor="apiKey">API 키</label><input id="apiKey" name="apiKey" autoComplete="off" />
-              <label htmlFor="mallId">도매꾹 아이디</label><input id="mallId" name="mallId" autoComplete="off" />
+          {sup.mall_session_enc && fresh.length > 0 && (
+            <form action={placeMallAction.bind(null, sup.id)} style={{ marginBottom: 12 }}>
+              <p className="sub small" style={{ marginBottom: 8 }}>누르면 {MALLS[sup.mall!]}에 충전해 둔 돈으로 바로 결제돼요. 상품값 {won(fresh.reduce((n, o) => n + o.cost_krw, 0))}에 배송비가 더해져요. 한 번에 20건까지 넣어요.</p>
+              <button className="btn primary block">새 발주 {fresh.length}건 주문 넣기</button>
+            </form>
+          )}
+          <details open={!sup.mall_session_enc} className="panel">
+            <summary className="sub small" style={{ cursor: "pointer", padding: 16 }}>{sup.mall_session_enc ? "다시 연결하거나 끊기" : "연결하기"}</summary>
+            <form action={connectMallAction.bind(null, sup.id)}>
+              <label htmlFor="mall-kind" style={{ marginTop: 0 }}>도매몰</label>
+              <select id="mall-kind" name="mall" defaultValue={sup.mall === "ownerclan" ? "ownerclan" : "domeggook:supply"} aria-label="도매몰">
+                <option value="domeggook:supply">도매매 (한 개부터 배송대행)</option>
+                <option value="domeggook:dome">도매꾹 (묶음 도매)</option>
+                <option value="ownerclan">오너클랜</option>
+              </select>
+              <p className="sub small" style={{ marginTop: 8 }}>도매꾹·도매매는 먼저 <a href="https://mobile.domeggook.com/privateAPI/management" target="_blank" rel="noreferrer">Private API 관리</a>에서 로그인·구매관리·주문 권한을 승인받아야 해요. 비밀번호는 연결할 때 한 번만 쓰고 저장하지 않아요.</p>
+              <p className="sub small">오너클랜은 API 키 없이 판매사 아이디로 연결해요. 오너클랜 방식이 매번 비밀번호를 요구해서 암호화해 저장해요.</p>
+              <label htmlFor="apiKey">API 키 (도매꾹·도매매만)</label><input id="apiKey" name="apiKey" autoComplete="off" />
+              <label htmlFor="mallId">아이디</label><input id="mallId" name="mallId" autoComplete="off" />
               <label htmlFor="mallPw">비밀번호</label><input id="mallPw" name="mallPw" type="password" autoComplete="off" />
               <div className="actions" style={{ marginTop: 12 }}>
                 <button className="btn sm primary">{sup.mall_session_enc ? "다시 연결" : "연결"}</button>
                 {sup.mall_session_enc && <button className="btn sm" name="off" value="1">연결 끊기</button>}
               </div>
-            </div>
-          </form>
+            </form>
+          </details>
         </div>
       )}
 
@@ -78,7 +94,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             {claims.map((c) => (
               <div key={c.id}>
                 <div className="row">
-                  <span className="t"><b>{c.goods_name}</b><small>{c.temu_order_sn}</small></span>
+                  <span className="t"><b>{c.goods_name}</b><small>{c.temu_order_sn}{c.mall_order_no && ` · 도매몰에서 주문 ${c.mall_order_no}을 취소해 주세요`}</small></span>
                   <span className="v">{won(c.amount_krw)}</span>
                 </div>
                 <div className="actions" style={{ marginTop: 8, paddingLeft: 52 }}>
@@ -118,7 +134,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         <div className="panel">
           <form action={setTrustedAction.bind(null, sup.id, !sup.trusted)} className="switch-card" style={{ padding: 20 }}>
             <span className="t"><b>{sup.trusted ? "믿고 맡기는 중" : "직접 발주서 보내기"}</b>
-              <small>켜면 자동화 설정에 따라 이 공급사에는 발주서 메일이 자동으로 나가고, 예치금에서 한도 안으로 지급해요. 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요.</small></span>
+              <small>{sup.mall_session_enc ? "켜면 새 발주를 도매몰에 자동으로 넣어요. 건별·하루 한도 안에서만 결제하고, 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요." : "켜면 자동화 설정에 따라 이 공급사에는 발주서 메일이 자동으로 나가고, 예치금에서 한도 안으로 지급해요. 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요."}</small></span>
             <Toggle name="trusted" label="믿고 맡기기" defaultChecked={sup.trusted} autoSubmit disabled={!pro && !sup.trusted} />
           </form>
           <form action={addDepositAction.bind(null, sup.id)}>
@@ -221,12 +237,26 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             {waiting.map((o) => (
               <div key={o.id}>
                 <div className="row"><span className="t"><b>{o.goods_name}</b><small>{o.spec} × {o.quantity} · {o.temu_order_sn}</small></span></div>
-                {sup.connect_type === "api" && !o.is_test && (
-                  <form action={mallOrderNoAction.bind(null, sup.id, o.id)} className="inline" style={{ marginTop: 8 }}>
-                    <input name="no" inputMode="numeric" required defaultValue={o.mall_order_no ?? ""} placeholder="도매꾹 주문번호" aria-label="도매꾹 주문번호" />
-                    <button className="btn">저장</button>
-                  </form>
-                )}
+                {sup.connect_type === "api" && !o.is_test && (<>
+                  {o.mall_note && <p className="small" style={{ marginTop: 8, color: "var(--red)" }}>{o.mall_note}</p>}
+                  {o.mall_order_no ? <p className="sub small" style={{ marginTop: 8 }}>도매몰 주문번호 {o.mall_order_no}</p> : (
+                    <form action={mallOrderAction.bind(null, sup.id, o.id, "no")} className="inline" style={{ marginTop: 8 }}>
+                      <input name="value" required placeholder="도매몰 주문번호 (직접 넣었을 때)" aria-label="도매몰 주문번호" />
+                      <button className="btn">저장</button>
+                    </form>
+                  )}
+                  {!o.mall_order_no && o.mall_sending_at && (
+                    <form action={mallOrderAction.bind(null, sup.id, o.id, "release")} style={{ marginTop: 8 }}>
+                      <button className="btn sm">도매몰에 주문이 없어요, 다시 넣을게요</button>
+                    </form>
+                  )}
+                  {!o.mall_order_no && !o.mall_sending_at && o.spec && (
+                    <form action={mallOrderAction.bind(null, sup.id, o.id, "option")} className="inline" style={{ marginTop: 8 }}>
+                      <input name="value" defaultValue={o.mall_options?.[o.spec.trim()] ?? ""} placeholder={sup.mall === "ownerclan" ? "옵션 (예: 화이트 / L)" : "옵션코드 (예: 01_03)"} aria-label="도매몰 옵션" />
+                      <button className="btn">옵션 잇기</button>
+                    </form>
+                  )}
+                </>)}
                 <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.id, `/suppliers/${sup.id}`)} /></div>
               </div>
             ))}

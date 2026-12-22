@@ -15,7 +15,8 @@ import { cafe24Authorize } from "@/lib/markets-more";
 import { FORMS, type KeyPlatform } from "@/lib/market-base";
 import { cleanTimes } from "@/lib/schedule";
 import { importOrders } from "@/lib/order-import";
-import { connectMall, disconnectMall, setMallOrderNo } from "@/lib/domeggook";
+import { connectMall, disconnectMall, placeMallOrders, releaseMallOrder, setMallOption, setMallOrderNo } from "@/lib/wholesale";
+import type { Mall } from "@/lib/mall-base";
 import { deleteAccount, requestPasswordReset, resetPassword } from "@/lib/ops";
 import { applyConcept, type Detail } from "@/lib/detail-page";
 import { readDocText } from "@/lib/doc-text";
@@ -377,14 +378,30 @@ export async function connectMallAction(id: string, f: FormData) {
   await attempt(`/suppliers/${id}#mall`, async () => {
     if (f.get("off")) { await disconnectMall(s.id, id); return `/suppliers/${id}?mallOff=1#mall`; }
     const ip = (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "127.0.0.1"; // 도매꾹이 로그인한 사람의 IP 를 요구한다
-    await connectMall(s.id, id, { apiKey: str(f, "apiKey"), id: str(f, "mallId"), pw: String(f.get("mallPw") ?? ""), ip });
+    const [mall, market] = str(f, "mall").split(":");
+    await connectMall(s.id, id, mall as Mall, { apiKey: str(f, "apiKey"), id: str(f, "mallId"), pw: String(f.get("mallPw") ?? ""), market: market ?? "", ip });
     return `/suppliers/${id}?mallOn=1#mall`;
   });
 }
 
-export async function mallOrderNoAction(id: string, poId: string, f: FormData) {
+export async function placeMallAction(id: string) {
   const s = await requireSeller();
-  await attempt(`/suppliers/${id}`, async () => { await setMallOrderNo(s.id, poId, str(f, "no")); return `/suppliers/${id}?mallNo=1`; });
+  await attempt(`/suppliers/${id}#mall`, async () => {
+    const r = await placeMallOrders(s.id, id);
+    if (r.problems.length) throw new Error(`주문 ${r.placed}건을 넣었어요. ${r.problems.length}건은 못 넣었으니 아래 송장 대기에서 이유를 봐 주세요`);
+    return `/suppliers/${id}?mallPlaced=1#mall`;
+  });
+}
+
+/** 송장 대기 줄의 도매몰 칸: 주문번호 적기, 옵션 잇기, 안 들어간 주문 풀기. */
+export async function mallOrderAction(id: string, poId: string, kind: "no" | "option" | "release", f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}`, async () => {
+    if (kind === "no") await setMallOrderNo(s.id, poId, str(f, "value"));
+    else if (kind === "option") await setMallOption(s.id, poId, str(f, "value"));
+    else await releaseMallOrder(s.id, poId);
+    return `/suppliers/${id}?mallSaved=1`;
+  });
 }
 
 export async function markPaidAction(id: string, f: FormData) {

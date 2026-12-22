@@ -1,12 +1,13 @@
 import crypto from "node:crypto";
 import { sql, withSeller } from "./db";
 import { decrypt, encrypt, sha256 } from "./crypto";
+import type { Mall } from "./mall-base";
 
 export type ConnectType = "api" | "email" | "link";
 export const CONNECT_TYPES: Record<ConnectType, string> = {
   link: "공급사 전용 링크",
   email: "이메일 발주서",
-  api: "도매꾹·도매매",
+  api: "도매몰 자동 주문",
 };
 
 export type Supplier = {
@@ -14,7 +15,7 @@ export type Supplier = {
   link_token_enc: string | null; open_count: number; unpaid_krw: number;
   trusted: boolean; deposit_krw: number; claims_krw: number;
   order_times: string[] | null;
-  mall_session_enc: string | null; mall_error: string | null;
+  mall: Mall | null; mall_session_enc: string | null; mall_error: string | null;
 };
 
 const newToken = () => {

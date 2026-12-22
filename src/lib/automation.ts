@@ -68,7 +68,8 @@ export async function autoPay(sellerId: string, plan: PlanId, orderIds: string[]
     await tx`select pg_advisory_xact_lock(hashtext(${"pay:" + sellerId}))`;
     const pos = await tx`
       select po.id, po.supplier_id, po.cost_krw, s.trusted from purchase_orders po join suppliers s on s.id = po.supplier_id
-      where po.order_id = any(${orderIds}::uuid[]) and po.payout_id is null and po.status <> 'canceled'`;
+      where po.order_id = any(${orderIds}::uuid[]) and po.payout_id is null and po.status <> 'canceled'
+        and s.mall_session_enc is null`; // 도매몰은 주문을 넣을 때 도매몰에서 바로 결제된다
     let paid = 0;
     for (const po of pos) {
       const [{ today }] = await tx`

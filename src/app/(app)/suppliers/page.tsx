@@ -33,7 +33,7 @@ export default async function Suppliers({ searchParams }: { searchParams: Search
         <select id="connectType" name="connectType" defaultValue="link">
           <option value="link">공급사 전용 링크: 공급사가 링크에서 주문 보고 송장 입력</option>
           <option value="email">이메일 발주서: 발주서 엑셀을 메일로 보내고, 송장은 링크로 받기</option>
-          <option value="api">도매꾹·도매매: 공식 API로 송장을 자동으로 가져오기</option>
+          <option value="api">도매꾹·도매매·오너클랜: 주문 넣기와 송장 받기를 자동으로</option>
         </select>
         <label htmlFor="email">담당자 이메일 (이메일 발주서일 때 필수)</label>
         <input id="email" name="email" type="email" />

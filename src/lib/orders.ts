@@ -9,7 +9,7 @@ import { PLATFORMS as PLATFORM_NAMES, cafe24Token, credsOf, market, type MarketC
 import { automationOf, autoOrderCandidates, autoPay } from "./automation";
 import { dueSlot } from "./schedule";
 import { CARRIERS } from "./carriers";
-import { pullMallTracking } from "./domeggook";
+import { syncMalls } from "./wholesale";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, readBook, templateFrom, toTsv, type SheetRow, type Template } from "./order-sheet";
 export { CARRIERS };
 
@@ -236,12 +236,12 @@ export async function sheetText(sellerId: string, supplierId: string, onlyNew: b
 
 type OpenPoRow = {
   id: string; status: "sent" | "shipped" | "push_failed"; carrier: string | null; tracking_number: string | null; cost_krw: number; supplier_code: string;
-  temu_order_sn: string; goods_name: string; spec: string; quantity: number; recipient_enc: string; is_test: boolean; mall_order_no: string | null; sent_at: Date; sheet_sent_at: Date | null; ordered_at: Date;
+  temu_order_sn: string; goods_name: string; spec: string; quantity: number; recipient_enc: string; is_test: boolean; mall_order_no: string | null; mall_sending_at: Date | null; mall_note: string | null; mall_options: Record<string, string> | null; sent_at: Date; sheet_sent_at: Date | null; ordered_at: Date;
 };
 
 export async function openPurchaseOrders(sellerId: string, supplierId?: string, onlyPoIds?: string[]) {
   const rows = await withSeller(sellerId, (tx) => tx<OpenPoRow[]>`
-    select po.id, po.status, po.carrier, po.tracking_number, po.cost_krw, po.sheet_sent_at, po.mall_order_no, coalesce(p.supplier_code, '') as supplier_code,
+    select po.id, po.status, po.carrier, po.tracking_number, po.cost_krw, po.sheet_sent_at, po.mall_order_no, po.mall_sending_at, po.mall_note, coalesce(p.supplier_code, '') as supplier_code, p.mall_options,
       o.temu_order_sn, o.goods_name, o.spec, o.quantity, o.recipient_enc, o.is_test, o.ordered_at, po.sent_at
     from purchase_orders po join orders o on o.id = po.order_id left join products p on p.id = o.product_id
     where po.status in ('sent', 'shipped', 'push_failed')
@@ -379,7 +379,7 @@ export async function sendScheduled(sellerId: string, plan: PlanId, now = new Da
   const due = await withSeller(sellerId, async (tx) => {
     const a = await automationOf(tx, sellerId);
     if (!a.auto_order) return [];
-    const sups = await tx`select id, order_times, last_scheduled_at from suppliers where trusted and contact_email is not null for update`;
+    const sups = await tx`select id, order_times, last_scheduled_at from suppliers where trusted and contact_email is not null and mall_session_enc is null for update`;
     const out: { id: string; last: Date | null }[] = [];
     for (const s of sups) {
       if (!dueSlot(s.order_times ?? a.order_times, a.skip_holidays, s.last_scheduled_at, now)) continue;
@@ -514,7 +514,7 @@ export async function resolveClaim(sellerId: string, claimId: string, mode: "ref
 
 export const listClaims = (sellerId: string, supplierId: string) =>
   withSeller(sellerId, (tx) => tx`
-    select c.*, o.goods_name, o.temu_order_sn from supplier_claims c
+    select c.*, o.goods_name, o.temu_order_sn, po.mall_order_no from supplier_claims c
     join purchase_orders po on po.id = c.po_id join orders o on o.id = po.order_id
     where c.supplier_id = ${supplierId} and c.status = 'open' order by c.created_at`);
 
@@ -537,7 +537,7 @@ export async function syncAllSellers() {
   const result: Record<string, number | string> = {};
   for (const s of sellers) {
     try { result[s.id] = await syncOrders(s.id, s.plan); } catch (e) { result[s.id] = (e as Error).message; }
-    await pullMallTracking(s.id).catch((e) => console.error("도매꾹 송장 확인 실패", s.id, e));
+    await syncMalls(s.id, s.plan).catch((e) => console.error("도매몰 동기화 실패", s.id, e));
     await sendScheduled(s.id, s.plan).catch((e) => console.error("시간 맞춘 발주 실패", s.id, e));
   }
   return result;
