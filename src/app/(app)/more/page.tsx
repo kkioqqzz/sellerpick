@@ -9,6 +9,7 @@ import { INVITE, PLANS, hasFeature } from "@/lib/plans";
 import { logOutAction } from "../../actions";
 import { Top } from "@/components/ui";
 import { I } from "@/components/icons";
+import { CoachAgain } from "@/components/coach";
 
 function Row({ href, title, sub, right }: { href: string; title: string; sub?: string; right?: ReactNode }) {
   return (
@@ -50,6 +51,8 @@ export default async function More() {
         <Row href="/cs/setup" title="AI 상담 정보" />
         {isAdmin(s.email) && <Row href="/admin" title="운영" sub="크레딧 충전·요금제 변경" />}
       </div>
+
+      <div className="panel sec"><CoachAgain /></div>
 
       <form action={logOutAction} className="sec">
         <button className="btn link">로그아웃</button>
