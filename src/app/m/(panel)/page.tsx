@@ -36,6 +36,7 @@ export default async function MarketerHome({ searchParams }: { searchParams: Sea
           <h2>내 링크</h2>
           <LinkPicker base={`${process.env.APP_URL ?? ""}/r/${m.code}`} sources={Object.entries(SOURCES)} />
           <p className="hint">링크를 못 누르는 곳에서는 가입할 때 추천 코드 <b>{m.code}</b>를 적게 해 주세요.</p>
+          {m.discount_pct > 0 && <p className="tip">내 링크나 코드로 가입한 셀러는 첫 요금제 결제를 {m.discount_pct}% 할인받아요.</p>}
         </section>
 
         <section className="card">
@@ -58,7 +59,7 @@ export default async function MarketerHome({ searchParams }: { searchParams: Sea
           <ul className="rules">
             <li>게시물 제목이나 첫 부분에 광고 표시를 넣어 주세요. <CopyButton text={NOTICE} label="표시 문구 복사" className="btn link small" /></li>
             <li>링크를 누르고 {MARKETER.cookieDays}일 안에 가입해야 잡히고, 여러 링크를 눌렀으면 마지막 링크로 잡혀요.</li>
-            <li>수수료는 부가세와 환불을 뺀 금액 기준이고, 셀러의 첫 결제부터 {MARKETER.months}개월 동안 드려요.</li>
+            <li>수수료는 셀러가 할인받고 실제로 낸 돈에서 부가세와 환불을 뺀 금액 기준이고, 셀러의 첫 결제부터 {MARKETER.months}개월 동안 드려요.</li>
             <li>본인·가족 계정과 거짓 가입은 정산에서 빠져요.</li>
           </ul>
         </section>

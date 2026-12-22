@@ -3,7 +3,7 @@
 import { cookies } from "next/headers";
 import { requireAdmin } from "@/lib/auth";
 import { attempt, int, str } from "@/lib/form";
-import { issueMarketer, reissueSetup, setMarketerActive, setSignupExcluded } from "@/lib/marketers";
+import { issueMarketer, reissueSetup, setMarketerActive, setMarketerDiscount, setSignupExcluded } from "@/lib/marketers";
 import { closeMonth, markSettlementPaid, refundPayment } from "@/lib/payouts";
 
 // 비밀번호 정하는 링크는 주소창·접속 기록에 남지 않게 10분짜리 쿠키로 다음 화면에만 보여 준다.
@@ -13,7 +13,7 @@ const showOnce = async (id: string, token: string) =>
 export async function issueMarketerAction(f: FormData) {
   await requireAdmin();
   await attempt("/admin/marketers", async () => {
-    const { id, setupToken } = await issueMarketer(str(f, "name"), str(f, "code"), int(f, "rate"));
+    const { id, setupToken } = await issueMarketer(str(f, "name"), str(f, "code"), int(f, "rate"), int(f, "discount") ?? undefined);
     await showOnce(id, setupToken);
     return `/admin/marketers/${id}?made=1`;
   });
@@ -24,6 +24,14 @@ export async function reissueSetupAction(id: string) {
   await attempt(`/admin/marketers/${id}`, async () => {
     await showOnce(id, await reissueSetup(id));
     return `/admin/marketers/${id}?reset=1`;
+  });
+}
+
+export async function marketerDiscountAction(id: string, f: FormData) {
+  await requireAdmin();
+  await attempt(`/admin/marketers/${id}`, async () => {
+    await setMarketerDiscount(id, int(f, "discount") ?? 0);
+    return `/admin/marketers/${id}?discounted=1`;
   });
 }
 

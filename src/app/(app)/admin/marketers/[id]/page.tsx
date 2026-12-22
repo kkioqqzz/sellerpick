@@ -7,7 +7,7 @@ import { CopyButton } from "@/components/copy";
 import { MonthNav, pickMonth } from "@/components/month-nav";
 import { SourceTable } from "@/components/source-table";
 import { Flash, Top, won, type Search } from "@/components/ui";
-import { excludeSignupAction, marketerActiveAction, reissueSetupAction } from "../actions";
+import { excludeSignupAction, marketerActiveAction, marketerDiscountAction, reissueSetupAction } from "../actions";
 
 export default async function AdminMarketer({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Search }) {
   await requireAdmin();
@@ -22,7 +22,7 @@ export default async function AdminMarketer({ params, searchParams }: { params: 
   return (
     <>
       <Top title={m.name} back="/admin/marketers" />
-      <Flash searchParams={searchParams} ok={{ made: "링크를 만들었어요.", reset: "비밀번호 정하는 링크를 새로 만들었어요.", on: "다시 켰어요.", off: "멈췄어요. 새 클릭과 가입이 잡히지 않아요.", changed: "바꿨어요. 이미 확정한 정산은 그대로예요." }} />
+      <Flash searchParams={searchParams} ok={{ made: "링크를 만들었어요.", reset: "비밀번호 정하는 링크를 새로 만들었어요.", discounted: "할인율을 바꿨어요. 앞으로 가입하는 셀러부터 적용돼요.", on: "다시 켰어요.", off: "멈췄어요. 새 클릭과 가입이 잡히지 않아요.", changed: "바꿨어요. 이미 확정한 정산은 그대로예요." }} />
       {setup && (
         <div className="card">
           <h2>마케터에게 보낼 시작 링크</h2>
@@ -34,6 +34,10 @@ export default async function AdminMarketer({ params, searchParams }: { params: 
         <label htmlFor="link" style={{ marginTop: 0 }}>전용 링크 · 추천 코드 {m.code}</label>
         <div className="inline"><input id="link" readOnly value={`${base}/r/${m.code}`} /><CopyButton text={`${base}/r/${m.code}`} /></div>
         <p className="hint">{m.fixed_rate == null ? "수수료율 기본 단계" : `수수료율 ${m.fixed_rate}% 고정`} · {m.has_password ? "패널 사용 중" : "아직 비밀번호를 안 정했어요"}</p>
+        <form action={marketerDiscountAction.bind(null, id)}>
+          <label htmlFor="discount">셀러 할인율 % (첫 요금제 결제)</label>
+          <div className="inline"><input id="discount" name="discount" inputMode="numeric" maxLength={2} defaultValue={m.discount_pct} /><button className="btn">바꾸기</button></div>
+        </form>
         <div className="actions">
           <form action={reissueSetupAction.bind(null, id)}><button className="btn sm">비밀번호 링크 새로 만들기</button></form>
           <form action={marketerActiveAction.bind(null, id, !m.active)}><button className="btn sm">{m.active ? "링크 멈추기" : "다시 켜기"}</button></form>

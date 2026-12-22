@@ -70,6 +70,8 @@ export default async function AdminMarketers({ searchParams }: { searchParams: S
         <input id="code" name="code" placeholder="minji" autoCapitalize="none" autoComplete="off" pattern="[a-z0-9\-]{3,20}" maxLength={20} required />
         <label htmlFor="rate">수수료율 % (비우면 기본 {[...MARKETER.tiers].reverse().map((t) => t.rate).join("·")}%)</label>
         <input id="rate" name="rate" inputMode="numeric" maxLength={2} placeholder="기본" />
+        <label htmlFor="discount">셀러 할인율 % (이 링크·코드로 가입한 셀러의 첫 요금제 결제)</label>
+        <input id="discount" name="discount" inputMode="numeric" maxLength={2} defaultValue={MARKETER.discount} />
         <div className="actions"><button className="btn primary">링크 만들기</button></div>
       </form>
     </>

@@ -14,6 +14,16 @@ export const taxOf = (won: number) => {
   return income + Math.floor(income / 100) * 10;
 };
 
+/** 할인된 요금(10원 미만 버림). 39,000원 10% → 35,100원 */
+export const discounted = (won: number, pct: number) => Math.floor((won * (100 - pct)) / 1000) * 10;
+/** 지금 받을 수 있는 첫 결제 할인율. 요금제를 한 번이라도 결제했거나(전액 환불은 빼고) 정산에서 뺀 계정이면 0. */
+export const discountOf = (sellerId: ReturnType<typeof sql>) => sql`coalesce((
+  select g.discount_pct from marketer_signups g where g.seller_id = ${sellerId} and not g.excluded and not exists (
+    select 1 from payments p where p.seller_id = g.seller_id and p.kind = 'plan' and p.refund_of is null
+      and p.amount_krw + coalesce((select sum(r.amount_krw) from payments r where r.refund_of = p.id), 0) > 0)), 0)`;
+export const firstDiscount = async (sellerId: string): Promise<number> =>
+  (await sql`select ${discountOf(sql`${sellerId}::uuid`)} as pct`)[0].pct;
+
 /** 한국 날짜 YYYY-MM-DD */
 export const today = (d = new Date()) => d.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
 export const isMonth = (m: unknown): m is string => typeof m === "string" && /^20\d\d-(0[1-9]|1[0-2])$/.test(m);

@@ -5,6 +5,7 @@ create table marketers (
   name text not null,
   code text not null unique check (code ~ '^[a-z0-9-]{3,20}$'), -- 링크 끝 글자 = 추천 코드 = 로그인 아이디
   fixed_rate integer check (fixed_rate between 1 and 50),       -- null 이면 결제 셀러 수에 따른 기본 단계
+  discount_pct integer not null default 10 check (discount_pct between 0 and 50), -- 이 링크·코드로 가입한 셀러의 첫 요금제 결제 할인
   active boolean not null default true,
   password_hash text,
   setup_token_hash text unique,                                  -- 비밀번호 정하는 링크(한 번만)
@@ -32,6 +33,7 @@ create table marketer_signups (
   seller_id uuid primary key,
   marketer_id uuid not null references marketers,
   source text not null default 'etc',
+  discount_pct integer not null default 0,                      -- 가입할 때 약속한 할인율(나중에 마케터 할인율을 바꿔도 그대로)
   excluded boolean not null default false,                       -- 본인·가족 계정, 거짓 가입
   created_at timestamptz not null default now()
 );

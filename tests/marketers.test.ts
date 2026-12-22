@@ -25,6 +25,30 @@ describe("수수료 계산", () => {
   });
 });
 
+describe("추천 코드 할인", () => {
+  it("코드나 링크로 가입하면 첫 요금제 결제만 할인하고, 약속한 할인율은 나중에 안 바뀐다", async () => {
+    const { id } = await M.issueMarketer("할인", "sale", null);
+    const byLink = await seller("", "sale.tiktok"), byCode = await seller("SALE"), plain = await seller();
+    await M.setMarketerDiscount(id, 20);
+    const later = await seller("sale");
+    expect(await Promise.all([byLink, byCode, plain, later].map(P.firstDiscount))).toEqual([10, 10, 0, 20]);
+    expect([P.discounted(39000, 10), P.discounted(79000, 10), P.discounted(39000, 0), P.discounted(39000, 33)]).toEqual([35100, 71100, 39000, 26130]);
+
+    await P.recordPayment(byLink, "credit", 10000); // 크레딧 충전은 첫 결제로 치지 않는다
+    expect(await P.firstDiscount(byLink)).toBe(10);
+    await P.recordPayment(byLink, "plan", 35100);
+    expect(await P.firstDiscount(byLink)).toBe(0);
+    expect((await row(id, P.today().slice(0, 7))).net).toBe(9090 + 31909); // 할인된 금액에서 부가세를 뺀다
+    const [p] = await sql`select id from payments where seller_id = ${byLink} and kind = 'plan'`;
+    await P.refundPayment(p.id, 35100); // 전액 환불하면 할인이 다시 살아난다
+    expect(await P.firstDiscount(byLink)).toBe(10);
+
+    await M.setSignupExcluded(id, byCode, true); // 본인 계정으로 드러나면 할인도 없다
+    expect(await P.firstDiscount(byCode)).toBe(0);
+    await expect(M.setMarketerDiscount(id, 51)).rejects.toThrow("0~50%");
+  });
+});
+
 describe("링크와 로그인", () => {
   it("클릭은 이어서 눌러도 한 번, 미리보기 봇은 빼고, 없는 링크는 안 잡는다", async () => {
     const { id } = await M.issueMarketer("클릭", "click", null);

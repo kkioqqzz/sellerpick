@@ -22,9 +22,9 @@ export default async function SignUp({ searchParams }: { searchParams: Search })
         <label htmlFor="password">비밀번호 (8자 이상)</label>
         <input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
         <label htmlFor="invite">초대·추천 코드 (있으면)</label>
-        <input id="invite" name="invite" defaultValue={code} autoCapitalize="characters" autoComplete="off" maxLength={20} />
+        <input id="invite" name="invite" defaultValue={code || referred?.code} autoCapitalize="characters" autoComplete="off" maxLength={20} />
         <p className="hint">친구 초대 코드로 가입하면 상세페이지 {INVITE.invitee / CREDIT_COST.detailPage}개분({INVITE.invitee} 크레딧)을 더 드려요</p>
-        {referred && <p className="hint">추천 링크로 들어오셨어요. 결제하시면 소개한 마케터에게 수수료가 가고, 내는 금액은 같아요.</p>}
+        {referred && <p className="hint">추천 코드 {referred.code}가 적용돼요.{referred.discount > 0 && ` 유료 요금제 첫 결제를 ${referred.discount}% 할인해 드려요.`} 결제하시면 소개한 마케터에게 수수료가 가요.</p>}
         <button className="btn primary">가입하고 시작하기</button>
         <p className="sub small" style={{ marginTop: 16 }}>이미 가입했어요 · <Link href="/login">로그인</Link></p>
       </form>

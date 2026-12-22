@@ -31,6 +31,7 @@ export const INVITE = {
 export const MARKETER = {
   tiers: [{ from: 30, rate: 30 }, { from: 10, rate: 25 }, { from: 1, rate: 20 }],
   cookieDays: 30, // 링크를 누르고 이 안에 가입해야 인정
+  discount: 10, // 링크·코드로 가입한 셀러의 첫 요금제 결제 할인 %(발급할 때 기본값, 마케터마다 바꿀 수 있음)
   months: 12, // 셀러의 첫 결제부터 나누는 기간
   closeDay: 15, // 다음 달 이날부터 정산 확정(14일까지 환불 확인)
   payDay: 20,

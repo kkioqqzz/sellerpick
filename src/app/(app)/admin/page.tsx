@@ -2,8 +2,9 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { listSellersForAdmin } from "@/lib/admin";
 import { PLANS, type PlanId } from "@/lib/plans";
+import { discounted } from "@/lib/payouts";
 import { adminCreditsAction, adminPlanAction } from "../../actions";
-import { Flash, Top, type Search } from "@/components/ui";
+import { Flash, Top, won, type Search } from "@/components/ui";
 
 // 운영자 화면: 계좌이체를 확인한 뒤 크레딧을 넣거나 요금제를 바꾼다. ADMIN_EMAILS 에 있는 계정만 열린다.
 export default async function Admin({ searchParams }: { searchParams: Search }) {
@@ -27,6 +28,7 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
                 <small>크레딧 {x.credits} · 상품 {x.products} · 실제 주문 {x.orders} · 가입 {new Date(x.created_at).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small>
               </span>
             </div>
+            {x.discount > 0 && <p className="small" style={{ color: "var(--brand-text)" }}>추천 코드 첫 결제 {x.discount}% 할인: 스탠다드 {won(discounted(PLANS.standard.priceKrw, x.discount))} · 프로 {won(discounted(PLANS.pro.priceKrw, x.discount))}</p>}
             <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
               <form action={adminCreditsAction.bind(null, x.id)} className="inline">
                 <input name="amount" inputMode="numeric" placeholder="크레딧 (빼려면 -)" aria-label={`${x.name} 크레딧`} style={{ maxWidth: 140 }} />
