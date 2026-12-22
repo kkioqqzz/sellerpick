@@ -4,7 +4,7 @@ import type { Recipient } from "./temu";
 
 export const PLATFORMS = {
   temu: "테무", coupang: "쿠팡", naver: "스마트스토어", toss: "토스쇼핑", gmarket: "G마켓", auction: "옥션",
-  elevenst: "11번가", kakao: "카카오톡 스토어", cafe24: "카페24", file: "기타 판매처",
+  elevenst: "11번가", kakao: "카카오톡 스토어", cafe24: "카페24", playauto: "플레이오토", file: "기타 판매처",
 } as const;
 export type Platform = keyof typeof PLATFORMS;
 /** 설정 화면에서 키를 넣어 연결하는 판매처(테무는 토큰, 기타 판매처는 엑셀이라 따로). */
@@ -59,6 +59,11 @@ export const FORMS: Record<KeyPlatform, Form> = {
     fields: [{ name: "mallId", label: "쇼핑몰 아이디 (주소의 ○○○.cafe24.com)" }],
     app: ["CAFE24_CLIENT_ID", "CAFE24_CLIENT_SECRET"],
     pending: "셀러픽 카페24 앱 등록이 끝난 뒤에 연결할 수 있어요. 그 전에는 주문 엑셀 올리기를 써 주세요",
+  },
+  playauto: {
+    how: "위에 없는 판매처(에이블리·지그재그·오늘의집·SSG·롯데온 등)는 플레이오토 2.0으로 주문을 가져올 수 있어요. 플레이오토 유료 요금제와 API 부가서비스를 따로 결제해야 하고, 판매처 계정은 플레이오토에 등록해요. 플레이오토 환경설정 → API 사용 설정의 솔루션 인증키를 넣고, 플레이오토에서 주문수집·주문확인·송장 전송이 자동으로 돌게 켜 두세요. 셀러픽에 직접 연결한 판매처 주문은 겹치지 않게 빼고 가져와요.",
+    fields: [{ name: "authKey", label: "솔루션 인증키", secret: true }, { name: "apiKey", label: "API Key (플레이오토 개발자센터)", secret: true, env: "PLAYAUTO_API_KEY" }],
+    ip: true,
   },
 };
 
