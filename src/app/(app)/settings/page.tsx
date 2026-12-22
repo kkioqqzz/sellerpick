@@ -1,18 +1,19 @@
+import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
 import { PLANS, type PlanId } from "@/lib/plans";
+import { FORMS, PLATFORMS, appReady, type KeyPlatform } from "@/lib/market-base";
 import { deleteAccountAction, saveMarketAction, saveTemuAction } from "../../actions";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { Toggle } from "@/components/app-frame";
 
-const FEATURE_NAMES = { detailPage: "상세페이지 자동 생성", orderSync: "판매처 주문 수집", approvalOrder: "발주 (승인 후 전송)", autoOrder: "자동 발주", autoPay: "공급사 자동 지급" };
+const FEATURE_NAMES = { detailPage: "상세페이지 자동 생성", orderSync: "판매처 주문 수집", approvalOrder: "공급처별 발주서", autoOrder: "시간 맞춘 자동 발주", autoPay: "공급사 자동 지급" };
 
 export default async function Settings({ searchParams }: { searchParams: Search }) {
   const s = await requireSeller();
   const conns = await withSeller(s.id, (tx) => tx`select * from store_connections`);
   const conn = conns.find((c) => c.platform === "temu");
   const testMode = conn?.test_mode ?? true;
-  const coupang = conns.find((c) => c.platform === "coupang"), naver = conns.find((c) => c.platform === "naver");
   return (
     <>
       <Top title="판매처 연결·요금제" back="/more" />
@@ -37,12 +38,11 @@ export default async function Settings({ searchParams }: { searchParams: Search 
         <button className="btn primary block" style={{ marginTop: 20 }}>저장</button>
       </form>
 
-      <MarketCard id="coupang" title="쿠팡 연결" conn={coupang} action={saveMarketAction.bind(null, "coupang")}
-        how="쿠팡 Wing → 판매자정보 → 추가판매정보 → 오픈API 키 발급에서 받은 업체코드·Access Key·Secret Key를 넣어 주세요. 연동 업체는 '직접 연동'으로 고르면 돼요."
-        fields={[["vendorId", "업체코드 (A로 시작)", false], ["accessKey", "Access Key", true], ["secretKey", "Secret Key", true]]} />
-      <MarketCard id="naver" title="네이버 스마트스토어 연결" conn={naver} action={saveMarketAction.bind(null, "naver")}
-        how="커머스API센터(apicenter.commerce.naver.com)에서 스마트스토어 계정으로 '직접 사용' 애플리케이션을 만들고, 주문 조회·발주/발송 처리 권한을 켠 뒤 애플리케이션 ID와 시크릿을 넣어 주세요."
-        fields={[["clientId", "애플리케이션 ID", false], ["clientSecret", "애플리케이션 시크릿", true]]} />
+      {(Object.keys(FORMS) as KeyPlatform[]).map((p) => <MarketCard key={p} id={p} conn={conns.find((c) => c.platform === p)} />)}
+      <div className="card">
+        <h2>다른 판매처</h2>
+        <p className="sub small">롯데온·SSG·오늘의집처럼 목록에 없는 곳은 연결 없이 써요. 판매처에서 받은 주문 엑셀을 <Link href="/orders#import">주문 화면</Link>에 올리면 발주서로 묶이고, 송장 파일도 받을 수 있어요.</p>
+      </div>
 
       <div className="card" id="plans">
         <h2>요금제</h2>
@@ -77,30 +77,37 @@ export default async function Settings({ searchParams }: { searchParams: Search 
   );
 }
 
-/** 쿠팡·스마트스토어 연결 카드. 비밀값은 저장돼 있으면 비워 둬도 그대로 둔다. */
-function MarketCard({ id, title, conn, action, how, fields }: {
-  id: string; title: string; conn: any; action: (f: FormData) => Promise<void>; how: string; fields: [string, string, boolean][];
-}) {
-  const saved = !!conn?.creds_enc;
-  const live = saved && !conn.test_mode;
+/** 판매처 연결 카드. 접어 두고 필요한 곳만 연다. 비밀값은 저장돼 있으면 비워 둬도 그대로 둔다. */
+function MarketCard({ id, conn }: { id: KeyPlatform; conn: any }) {
+  const { how, fields, ip, pending } = FORMS[id];
+  const saved = !!conn?.creds_enc, live = saved && !conn.test_mode, bad = !!conn?.last_sync_error;
+  const open = appReady(id);
   return (
-    <form className="card" id={id} action={action}>
-      <h2>{title} <span className={`dot ${live ? "green" : ""}`}>{live ? "연결됨" : "테스트 모드"}</span></h2>
-      <p className="sub small">{how} 키는 암호화해서 저장하고, 테스트 모드를 끄면 저장 전에 맞는지 확인해요.</p>
-      {conn?.last_sync_error && <div className="alert">{conn.last_sync_error}</div>}
-      {fields.map(([name, label, secret]) => (
-        <div key={name}>
-          <label htmlFor={`${id}-${name}`}>{label} {secret && saved && "(바꿀 때만 입력)"}</label>
-          <input id={`${id}-${name}`} name={name} type={secret ? "password" : "text"} autoComplete="off" />
-        </div>
-      ))}
-      <label htmlFor={`${id}-days`}>발송 소요일</label>
-      <input id={`${id}-days`} name="shipmentLimitDay" inputMode="numeric" defaultValue={conn?.shipment_limit_day ?? 2} />
-      <label className="switch-card" style={{ marginTop: 20 }}>
-        <span className="t"><b>테스트 모드</b><small>켜 두면 이 판매처의 주문을 가져오거나 송장을 보내지 않아요</small></span>
-        <Toggle name="testMode" label={`${title} 테스트 모드`} defaultChecked={conn?.test_mode ?? true} />
-      </label>
-      <button className="btn primary block" style={{ marginTop: 20 }}>저장</button>
-    </form>
+    <details className="card fold" id={id} open={bad}>
+      <summary><b>{PLATFORMS[id]}</b>
+        <span className={`dot ${bad ? "red" : live ? "green" : ""}`}>{bad ? "확인 필요" : live ? "연결됨" : !open ? "준비 중" : saved ? "테스트 모드" : "연결 전"}</span></summary>
+      {bad && <div className="alert">{conn.last_sync_error}</div>}
+      {!open ? <p className="sub small">{pending}.</p> : (
+        <form action={saveMarketAction.bind(null, id)}>
+          <p className="sub small">{how} 키는 암호화해서 저장하고, 테스트 모드를 끄면 저장 전에 맞는지 확인해요.</p>
+          {ip && <p className="sub small" style={{ marginTop: 8 }}>{process.env.SERVER_IPS
+            ? <>판매처의 허용 IP 칸에 <b>{process.env.SERVER_IPS}</b>를 넣어야 주문을 가져올 수 있어요.</>
+            : "판매처에 셀러픽 서버 IP를 등록해야 해요. IP는 고객센터에서 알려 드려요."}</p>}
+          {fields.map((f) => (
+            <div key={f.name}>
+              <label htmlFor={`${id}-${f.name}`}>{f.label} {f.env && process.env[f.env] ? "(비우면 셀러픽 키 사용)" : f.secret && saved && "(바꿀 때만 입력)"}</label>
+              <input id={`${id}-${f.name}`} name={f.name} type={f.secret ? "password" : "text"} autoComplete="off" />
+            </div>
+          ))}
+          <label htmlFor={`${id}-days`}>발송 소요일</label>
+          <input id={`${id}-days`} name="shipmentLimitDay" inputMode="numeric" defaultValue={conn?.shipment_limit_day ?? 2} />
+          <label className="switch-card" style={{ marginTop: 20 }}>
+            <span className="t"><b>테스트 모드</b><small>켜 두면 이 판매처의 주문을 가져오거나 송장을 보내지 않아요</small></span>
+            <Toggle name="testMode" label={`${PLATFORMS[id]} 테스트 모드`} defaultChecked={conn?.test_mode ?? true} />
+          </label>
+          <button className="btn primary block" style={{ marginTop: 20 }}>저장</button>
+        </form>
+      )}
+    </details>
   );
 }

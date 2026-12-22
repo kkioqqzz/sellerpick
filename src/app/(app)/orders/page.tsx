@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
-import { listOrders, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
+import { listOrders, marketName, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import { PLATFORMS } from "@/lib/markets";
 import { listProducts } from "@/lib/products";
+import { trackingExports } from "@/lib/order-import";
 import {
-  cancelOrderAction, createTestOrderAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
+  cancelOrderAction, createTestOrderAction, importOrdersAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
   trackingFileAction,
 } from "../../actions";
 import { CopyFields, CopySheet, DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
@@ -29,7 +30,7 @@ function Line({ o }: { o: OrderRow }) {
   return (
     <span className="t">
       <b>{o.goods_name}{o.is_test && <span className="sub small"> · 테스트</span>}</b>
-      <small title={`${o.recipient_masked} · ${when(o.ordered_at)}`}><Due o={o} />{PLATFORMS[o.platform]} · {o.spec} × {o.quantity} · {o.recipient_masked.split(" · ")[0]} · {o.supplier_name ?? "공급사 미정"} · {when(o.ordered_at)}</small>
+      <small title={`${o.recipient_masked} · ${when(o.ordered_at)}`}><Due o={o} />{marketName(o)} · {o.spec} × {o.quantity} · {o.recipient_masked.split(" · ")[0]} · {o.supplier_name ?? "공급사 미정"} · {when(o.ordered_at)}</small>
     </span>
   );
 }
@@ -71,11 +72,12 @@ export default async function Orders({ searchParams }: { searchParams: Search })
     );
   }
   const q = await searchParams;
-  const [orders, groups, conns, products] = await Promise.all([
+  const [orders, groups, conns, products, exports] = await Promise.all([
     listOrders(s.id),
     sheetGroups(s.id),
     withSeller(s.id, (tx) => tx`select platform from store_connections where not test_mode`),
     listProducts(s.id),
+    trackingExports(s.id),
   ]);
   const live = conns.length > 0;
   const byDue = (a: OrderRow, b: OrderRow) => +new Date(a.ship_by) - +new Date(b.ship_by);
@@ -99,6 +101,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
         synced: "판매처 주문을 불러왔어요.", linked: "상품을 이었어요. 같은 판매처 상품의 다음 주문부터는 자동으로 공급처가 붙어요.",
         testOrder: "테스트 주문을 만들었어요. 공급처별 발주서에 들어갔어요.", mailed: "발주서를 메일로 보냈어요.",
         filed: "송장 파일을 넣고 판매처에 등록했어요.", copied: "복사했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급처 화면에 환급 대기로 남아요.",
+        imported: "주문을 넣었어요. 공급처가 정해진 상품은 바로 발주서로 들어가요.", importedSame: "이미 넣은 주문이에요. 새로 들어간 건 없어요.",
         tracked: "송장을 넣었어요.", pushed: "판매처에 송장을 등록했어요.",
       }} />
       {!live && <p className="hint" style={{ margin: "-8px 0 12px" }}>연결된 판매처가 없어 테스트 모드예요. 테스트 주문의 송장은 판매처로 보내지 않아요. <Link href="/settings">판매처 연결</Link></p>}
@@ -132,7 +135,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
                 {!o.product_id && (
                   <form action={linkProductAction.bind(null, o.id)} className="inline" style={{ marginTop: 8 }}>
                     <select name="productId" required aria-label={`${o.goods_name}에 이을 셀러픽 상품`} defaultValue="" style={{ flex: 1 }}>
-                      <option value="" disabled>{PLATFORMS[o.platform]} 상품 → 셀러픽 상품 고르기</option>
+                      <option value="" disabled>{marketName(o)} 상품 → 셀러픽 상품 고르기</option>
                       {products.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
                     </select>
                     <button className="btn sm">잇기</button>
@@ -143,6 +146,28 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           </div>
         </div>
       )}
+
+      <div className="sec" id="import">
+        <h2>다른 판매처 주문</h2>
+        <div className="panel">
+          <form action={importOrdersAction}>
+            <span className="t"><b>주문 엑셀 올리기</b></span>
+            <p className="sub small">롯데온·SSG·오늘의집처럼 바로 연결이 안 되는 곳에서 받은 주문 파일을 그대로 올려 주세요. 같은 주문은 한 번만 들어가요.</p>
+            <div className="inline" style={{ marginTop: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <input name="mall" required maxLength={30} list="malls" placeholder="판매처 이름 (예: 롯데온)" aria-label="판매처 이름" style={{ flex: "1 1 160px" }} />
+              <datalist id="malls">{exports.map((x) => <option key={x.mall} value={x.mall} />)}</datalist>
+              {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="주문 엑셀 비밀번호" style={{ flex: "0 1 140px" }} />}
+              <FilePick label="파일 고르기" accept=".xlsx,.xls,.csv" />
+            </div>
+          </form>
+          {exports.map((x) => (
+            <div key={x.mall} className="row">
+              <span className="t"><b>{x.mall} 송장 파일</b><small>{x.fresh ? `새 송장 ${x.fresh}건 · 받아서 판매처 관리자 화면에 올려 주세요` : "지난 7일 송장을 다시 받을 수 있어요"}</small></span>
+              <DownloadSheet href={`/orders/tracking?mall=${encodeURIComponent(x.mall)}`} label={x.fresh ? "송장 파일 받기" : "다시 받기"} primary={x.fresh > 0} />
+            </div>
+          ))}
+        </div>
+      </div>
 
       {failed.length > 0 && (
         <div className="sec">
@@ -168,7 +193,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
                 <div className="row">
                   <Line o={o} />
                   <span className="v">
-                    {o.po_status === "shipped" ? <span className="dot blue">판매처 등록 중</span>
+                    {o.po_status === "shipped" ? <span className="dot blue">{o.platform === "file" ? "송장 파일로 보내기" : "판매처 등록 중"}</span>
                       : o.payout_id ? <span className="dot green">지급됨</span>
                       : o.pay_hold_reason ? <span className="dot red" title="자동 지급 보류">지급 보류</span>
                       : <span className="dot">발주함</span>}

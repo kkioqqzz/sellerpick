@@ -91,7 +91,7 @@ export type TemuOrderLine = {
   parentOrderSn: string; orderSn: string; goodsId: string; skuId: string;
   goodsName: string; spec: string; quantity: number; orderedAt: Date;
 };
-export type Recipient = { name: string; phone: string; postCode: string; address: string };
+export type Recipient = { name: string; phone: string; postCode: string; address: string; memo?: string };
 
 // shortcut: parentOrderStatus 2 = 미발송(Unshipped)로 가정(공개 문서 미러에 코드표 없음). 실제 계정으로 확인 필요.
 const UNSHIPPED = 2;

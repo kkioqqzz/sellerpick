@@ -38,7 +38,12 @@ export function FilePick({ label, accept = ".xlsx,.csv" }: { label: string; acce
   return (
     <label className={`btn sm${busy ? " busy" : ""}`} style={{ cursor: "pointer" }}>
       <I name="upload" />{busy ? "올리는 중…" : label}
-      <input type="file" name="file" accept={accept} hidden onChange={(e) => { if (e.currentTarget.files?.length) { setBusy(true); e.currentTarget.form?.requestSubmit(); } }} />
+      <input type="file" name="file" accept={accept} hidden onChange={(e) => {
+        const el = e.currentTarget;
+        if (!el.files?.length) return;
+        if (!el.form?.reportValidity()) { el.value = ""; return; } // 다른 칸이 비면 알려 주고 다시 고르게
+        setBusy(true); el.form.requestSubmit();
+      }} />
     </label>
   );
 }

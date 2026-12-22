@@ -80,6 +80,11 @@ a.row:hover, button.row:hover { background: var(--card2); }
 .dot.blue::before { background: var(--sky); }
 .dot.red::before, .st.wait::before { width: 14px; height: 13px; border-radius: 0; background: var(--red); -webkit-mask: var(--tri) center/contain no-repeat; mask: var(--tri) center/contain no-repeat; }
 
+/* 접히는 카드 */
+.fold > summary { display: flex; align-items: center; justify-content: space-between; min-height: 28px; font-size: 17px; cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold[open] > summary { margin-bottom: 12px; }
+
 /* 안내 상자 */
 .alert, .note, .notice { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); background: var(--bg2); color: var(--ink2); padding: 16px; border-radius: var(--r-row); margin-bottom: 12px; font-size: 14px; }
 .alert, .notice.bad { border-color: var(--bad-line); background: var(--bad-bg); }

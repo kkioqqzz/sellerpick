@@ -23,7 +23,7 @@ export default async function SupplierLink({ params, searchParams }: { params: P
       <div className="head"><div>
         <p className="brand" style={{ padding: 0 }}><img src="/logo.svg" alt="" /><span>셀러<b>픽</b></span></p>
         <h1>{sup.name} 발주 목록</h1>
-        <p className="sub">상품을 보내신 뒤 택배사와 송장번호를 넣어 주세요. 넣으면 바로 셀러와 테무에 전달돼요.</p>
+        <p className="sub">상품을 보내신 뒤 택배사와 송장번호를 넣어 주세요. 넣으면 바로 셀러에게 전달돼요.</p>
       </div></div>
       <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다.", filed: "송장 파일을 받았어요. 감사합니다." }} />
 

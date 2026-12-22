@@ -5,7 +5,7 @@ import { listClaims, listPayouts, openPurchaseOrders } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import {
   addDepositAction, mailSheetAction, markPaidAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction,
-  sheetColumnsAction, sheetTemplateAction, trackingFileAction,
+  sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction,
 } from "../../../actions";
 import { DEFAULT_TEMPLATE, FIELDS, FORMATS } from "@/lib/order-sheet";
 import { getSheetTemplate } from "@/lib/orders";
@@ -14,14 +14,17 @@ import { Flash, Top, won, type Search } from "@/components/ui";
 import { Toggle } from "@/components/app-frame";
 import { I } from "@/components/icons";
 import { TrackingForm } from "@/components/tracking-form";
+import { TimePicks } from "@/components/time-picks";
+import { getAutomation } from "@/lib/automation";
+import { kstDay } from "@/lib/market-base";
 
 export default async function SupplierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Search }) {
   const { id } = await params;
   const s = await requireSeller();
   const sup = /^[0-9a-f-]{36}$/i.test(id) ? await getSupplier(s.id, id) : null;
   if (!sup) notFound();
-  const [open, payouts, claims, custom, q] = await Promise.all([
-    openPurchaseOrders(s.id, id), listPayouts(s.id, id), listClaims(s.id, id), getSheetTemplate(s.id, id), searchParams,
+  const [open, payouts, claims, custom, auto, q] = await Promise.all([
+    openPurchaseOrders(s.id, id), listPayouts(s.id, id), listClaims(s.id, id), getSheetTemplate(s.id, id), getAutomation(s.id), searchParams,
   ]);
   const t = custom ?? DEFAULT_TEMPLATE;
   const pro = hasFeature(s.plan, "autoOrder");
@@ -38,7 +41,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         created: "공급사를 추가했어요. 아래 전용 링크를 공급사에 보내 주세요.", rotated: "링크를 새로 만들었어요. 예전 링크는 이제 안 열려요.",
         paid: "지급 완료로 표시했어요.", tracked: "송장을 넣었어요.", trusted: "바꿨어요.", deposited: "예치금을 기록했어요.",
         resolved: "환급을 정리했어요.", template: "발주서 양식을 바꿨어요. 다음 발주서부터 이 칸대로 나가요.", mailed: "발주서를 메일로 보냈어요.",
-        filed: "송장 파일을 넣고 테무에 등록했어요.", copied: "복사했어요.",
+        filed: "송장 파일을 넣고 판매처에 등록했어요.", mailSaved: "발주 메일을 저장했어요.", copied: "복사했어요.",
       }} />
 
       <div className="minis">
@@ -94,8 +97,8 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         <h2>믿고 맡기기 {!pro && <small>프로 요금제</small>}</h2>
         <div className="panel">
           <form action={setTrustedAction.bind(null, sup.id, !sup.trusted)} className="switch-card" style={{ padding: 20 }}>
-            <span className="t"><b>{sup.trusted ? "믿고 맡기는 중" : "승인 후 발주"}</b>
-              <small>켜면 자동화 설정에 따라 이 공급사 주문은 승인 없이 발주하고, 예치금에서 한도 안으로 지급해요. 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요.</small></span>
+            <span className="t"><b>{sup.trusted ? "믿고 맡기는 중" : "직접 발주서 보내기"}</b>
+              <small>켜면 자동화 설정에 따라 이 공급사에는 발주서 메일이 자동으로 나가고, 예치금에서 한도 안으로 지급해요. 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요.</small></span>
             <Toggle name="trusted" label="믿고 맡기기" defaultChecked={sup.trusted} autoSubmit disabled={!pro && !sup.trusted} />
           </form>
           <form action={addDepositAction.bind(null, sup.id)}>
@@ -122,6 +125,20 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             </form>
           </div>
         )}
+        <form action={supplierMailAction.bind(null, sup.id)} className="panel" style={{ marginBottom: 12 }}>
+          <div>
+            <label htmlFor="emails" style={{ marginTop: 0 }}>발주 메일 (여러 개면 쉼표로)</label>
+            <input id="emails" name="emails" defaultValue={sup.contact_email ?? ""} placeholder="order@example.com" />
+            {pro && (<>
+              <label className="switch-card" style={{ margin: "16px 0 8px" }}>
+                <span className="t"><b>이 공급처만 발주 시각 따로</b><small>끄면 전체 설정({auto.order_times.join(", ") || "주문 들어올 때마다"})을 따라요</small></span>
+                <Toggle name="ownTimes" label="이 공급처만 발주 시각 따로" defaultChecked={!!sup.order_times} />
+              </label>
+              <TimePicks value={sup.order_times ?? []} />
+            </>)}
+            <button className="btn sm" style={{ marginTop: 12 }}>저장</button>
+          </div>
+        </form>
         <form action={sheetTemplateAction.bind(null, sup.id)} className="upline">
           <span className="t"><b>공급처 양식 파일 올리기</b><small className="wrap">공급처·도매몰이 쓰는 발주서나 대량 주문 양식(빈 양식도 돼요)을 올리면 칸 이름·순서·파일 형식을 그대로 맞춰요. xlsx·csv·비밀번호 걸린 엑셀·관리자 화면에서 받은 엑셀 모두 돼요.</small></span>
           {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="양식 엑셀 비밀번호" style={{ width: 130 }} />}
@@ -153,6 +170,14 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             </div>
           </form>
         </details>
+      </div>
+
+      <div className="sec">
+        <h2>매입 명세</h2>
+        <form action={`/suppliers/${sup.id}/ledger`} className="inline">
+          <input type="month" name="month" required defaultValue={kstDay(new Date()).slice(0, 7)} aria-label="명세를 볼 달" />
+          <button className="btn"><I name="download" />엑셀 받기</button>
+        </form>
       </div>
 
       <div className="sec">

@@ -41,7 +41,7 @@ const SYNONYMS: [Field, RegExp][] = [
   ["sender", /보내는|발송인|송하인|주문자|구매자|발신|판매자명/],
   ["zip", /우편|zip|post ?code/i],
   ["phone", /연락처|전화|휴대|핸드폰|phone|tel|mobile|^hp/i],
-  ["addr", /주소|address/i],
+  ["addr", /주소|통합\s*배송지|배송지$|address/i],
   ["name", /받는|수취|수령|수하|고객명|성함|이름|^name|recipient/i],
   ["memo", /배송\s*메(시|세)지|요청\s*사항|배송\s*요청|배송\s*메모|메모|비고|message/i],
   ["code", /(상품|품목|제품|자체|판매자|업체|공급사?)\s*(코드|번호)|품번|sku|바코드|모델/i],
@@ -87,9 +87,9 @@ const cellValue = (c: Column, r: SheetRow) => {
 };
 
 /** 공급처 양식대로 발주서 파일을 만든다. 고객 정보는 문자열 칸으로만 넣어 수식으로 읽히지 않게 한다. */
-export async function buildSheet(t: Template, rows: SheetRow[], title = "발주서"): Promise<{ data: Buffer; ext: string; type: string }> {
+export async function buildSheet(t: Template, rows: SheetRow[], title = "발주서", raw: (string | number | null)[][] = []): Promise<{ data: Buffer; ext: string; type: string }> {
   const fmt = t.format ?? "xlsx";
-  const lines = [...(t.pre ?? []), t.columns.map((c) => c.h), ...rows.map((r) => t.columns.map((c) => cellValue(c, r)))];
+  const lines = [...(t.pre ?? []), t.columns.map((c) => c.h), ...rows.map((r) => t.columns.map((c) => cellValue(c, r))), ...raw];
   if (fmt === "csv" || fmt === "csv-cp949") {
     const text = lines.map((l) => l.map(csvCell).join(",")).join("\r\n") + "\r\n";
     return { data: fmt === "csv" ? Buffer.from("\uFEFF" + text) : encodeCp949(text), ext: "csv", type: "text/csv" };

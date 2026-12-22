@@ -45,7 +45,7 @@ export default async function More() {
       </div>
 
       <div className="panel sec">
-        <Row href="/settings" title="판매처 연결" sub="테무·쿠팡·스마트스토어"
+        <Row href="/settings" title="판매처 연결" sub="테무·쿠팡·스마트스토어·토스쇼핑 외"
           right={conn.n ? <span className="dot green">{conn.n}곳 연결됨</span> : <span className="dot red">테스트 모드</span>} />
         <Row href="/cs/setup" title="AI 상담 정보" />
         {isAdmin(s.email) && <Row href="/admin" title="운영" sub="크레딧 충전·요금제 변경" />}
