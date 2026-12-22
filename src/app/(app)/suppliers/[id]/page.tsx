@@ -4,7 +4,7 @@ import { CONNECT_TYPES, getSupplier, linkUrl } from "@/lib/suppliers";
 import { listClaims, listPayouts, openPurchaseOrders } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import {
-  addDepositAction, mailSheetAction, markPaidAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction,
+  addDepositAction, connectMallAction, mallOrderNoAction, mailSheetAction, markPaidAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction,
   sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction,
 } from "../../../actions";
 import { DEFAULT_TEMPLATE, FIELDS, FORMATS } from "@/lib/order-sheet";
@@ -42,7 +42,27 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         paid: "지급 완료로 표시했어요.", tracked: "송장을 넣었어요.", trusted: "바꿨어요.", deposited: "예치금을 기록했어요.",
         resolved: "환급을 정리했어요.", template: "발주서 양식을 바꿨어요. 다음 발주서부터 이 칸대로 나가요.", mailed: "발주서를 메일로 보냈어요.",
         filed: "송장 파일을 넣고 판매처에 등록했어요.", mailSaved: "발주 메일을 저장했어요.", copied: "복사했어요.",
+        mallOn: "도매꾹에 연결했어요.", mallOff: "도매꾹 연결을 끊었어요.", mallNo: "주문번호를 적었어요. 송장이 나오면 자동으로 가져와요.",
       }} />
+
+      {sup.connect_type === "api" && (
+        <div className="sec" id="mall">
+          <h2>도매꾹 연결 <small>{sup.mall_session_enc ? "연결됨" : "연결 전"}</small></h2>
+          {sup.mall_error && <div className="notice bad" role="alert"><I name="alert" /><span>{sup.mall_error}</span></div>}
+          <form action={connectMallAction.bind(null, sup.id)} className="panel">
+            <div>
+              <p className="sub small">도매꾹 <a href="https://mobile.domeggook.com/privateAPI/management" target="_blank" rel="noreferrer">Private API 관리</a>에서 로그인·구매관리 권한을 신청하고 승인받은 뒤 연결해 주세요. 도매꾹이 정한 공식 방법이고, 비밀번호는 연결할 때 한 번만 쓰고 저장하지 않아요. 30일마다 다시 연결해야 할 수 있어요.</p>
+              <label htmlFor="apiKey">API 키</label><input id="apiKey" name="apiKey" autoComplete="off" />
+              <label htmlFor="mallId">도매꾹 아이디</label><input id="mallId" name="mallId" autoComplete="off" />
+              <label htmlFor="mallPw">비밀번호</label><input id="mallPw" name="mallPw" type="password" autoComplete="off" />
+              <div className="actions" style={{ marginTop: 12 }}>
+                <button className="btn sm primary">{sup.mall_session_enc ? "다시 연결" : "연결"}</button>
+                {sup.mall_session_enc && <button className="btn sm" name="off" value="1">연결 끊기</button>}
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       <div className="minis">
         <div className="mini"><small>지급할 돈</small><b>{won(sup.unpaid_krw)}</b></div>
@@ -201,6 +221,12 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             {waiting.map((o) => (
               <div key={o.id}>
                 <div className="row"><span className="t"><b>{o.goods_name}</b><small>{o.spec} × {o.quantity} · {o.temu_order_sn}</small></span></div>
+                {sup.connect_type === "api" && !o.is_test && (
+                  <form action={mallOrderNoAction.bind(null, sup.id, o.id)} className="inline" style={{ marginTop: 8 }}>
+                    <input name="no" inputMode="numeric" required defaultValue={o.mall_order_no ?? ""} placeholder="도매꾹 주문번호" aria-label="도매꾹 주문번호" />
+                    <button className="btn">저장</button>
+                  </form>
+                )}
                 <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.id, `/suppliers/${sup.id}`)} /></div>
               </div>
             ))}

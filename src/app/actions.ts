@@ -15,6 +15,7 @@ import { cafe24Authorize } from "@/lib/markets-more";
 import { FORMS, type KeyPlatform } from "@/lib/market-base";
 import { cleanTimes } from "@/lib/schedule";
 import { importOrders } from "@/lib/order-import";
+import { connectMall, disconnectMall, setMallOrderNo } from "@/lib/domeggook";
 import { deleteAccount, requestPasswordReset, resetPassword } from "@/lib/ops";
 import { applyConcept, type Detail } from "@/lib/detail-page";
 import { readDocText } from "@/lib/doc-text";
@@ -369,6 +370,21 @@ export async function supplierMailAction(id: string, f: FormData) {
     await setSupplierMail(s.id, id, str(f, "emails"), times);
     return `/suppliers/${id}?mailSaved=1#sheet`;
   });
+}
+
+export async function connectMallAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}#mall`, async () => {
+    if (f.get("off")) { await disconnectMall(s.id, id); return `/suppliers/${id}?mallOff=1#mall`; }
+    const ip = (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "127.0.0.1"; // 도매꾹이 로그인한 사람의 IP 를 요구한다
+    await connectMall(s.id, id, { apiKey: str(f, "apiKey"), id: str(f, "mallId"), pw: String(f.get("mallPw") ?? ""), ip });
+    return `/suppliers/${id}?mallOn=1#mall`;
+  });
+}
+
+export async function mallOrderNoAction(id: string, poId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}`, async () => { await setMallOrderNo(s.id, poId, str(f, "no")); return `/suppliers/${id}?mallNo=1`; });
 }
 
 export async function markPaidAction(id: string, f: FormData) {

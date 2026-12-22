@@ -9,6 +9,7 @@ import { PLATFORMS as PLATFORM_NAMES, cafe24Token, credsOf, market, type MarketC
 import { automationOf, autoOrderCandidates, autoPay } from "./automation";
 import { dueSlot } from "./schedule";
 import { CARRIERS } from "./carriers";
+import { pullMallTracking } from "./domeggook";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, readBook, templateFrom, toTsv, type SheetRow, type Template } from "./order-sheet";
 export { CARRIERS };
 
@@ -235,12 +236,12 @@ export async function sheetText(sellerId: string, supplierId: string, onlyNew: b
 
 type OpenPoRow = {
   id: string; status: "sent" | "shipped" | "push_failed"; carrier: string | null; tracking_number: string | null; cost_krw: number; supplier_code: string;
-  temu_order_sn: string; goods_name: string; spec: string; quantity: number; recipient_enc: string; is_test: boolean; sent_at: Date; sheet_sent_at: Date | null; ordered_at: Date;
+  temu_order_sn: string; goods_name: string; spec: string; quantity: number; recipient_enc: string; is_test: boolean; mall_order_no: string | null; sent_at: Date; sheet_sent_at: Date | null; ordered_at: Date;
 };
 
 export async function openPurchaseOrders(sellerId: string, supplierId?: string, onlyPoIds?: string[]) {
   const rows = await withSeller(sellerId, (tx) => tx<OpenPoRow[]>`
-    select po.id, po.status, po.carrier, po.tracking_number, po.cost_krw, po.sheet_sent_at, coalesce(p.supplier_code, '') as supplier_code,
+    select po.id, po.status, po.carrier, po.tracking_number, po.cost_krw, po.sheet_sent_at, po.mall_order_no, coalesce(p.supplier_code, '') as supplier_code,
       o.temu_order_sn, o.goods_name, o.spec, o.quantity, o.recipient_enc, o.is_test, o.ordered_at, po.sent_at
     from purchase_orders po join orders o on o.id = po.order_id left join products p on p.id = o.product_id
     where po.status in ('sent', 'shipped', 'push_failed')
@@ -531,10 +532,12 @@ export async function syncAllSellers() {
   const sellers = await sql`
     select s.id, s.plan from sellers s where s.plan in ('standard', 'pro') and (s.plan_until is null or s.plan_until > now())
       and (exists (select 1 from store_connections c where c.seller_id = s.id and not c.test_mode)
-        or exists (select 1 from automation_settings a where a.seller_id = s.id and a.auto_order))`;
+        or exists (select 1 from automation_settings a where a.seller_id = s.id and a.auto_order)
+        or exists (select 1 from suppliers m where m.seller_id = s.id and m.mall_session_enc is not null))`;
   const result: Record<string, number | string> = {};
   for (const s of sellers) {
     try { result[s.id] = await syncOrders(s.id, s.plan); } catch (e) { result[s.id] = (e as Error).message; }
+    await pullMallTracking(s.id).catch((e) => console.error("도매꾹 송장 확인 실패", s.id, e));
     await sendScheduled(s.id, s.plan).catch((e) => console.error("시간 맞춘 발주 실패", s.id, e));
   }
   return result;
