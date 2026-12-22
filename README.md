@@ -29,7 +29,7 @@
 | 토스쇼핑 | Client ID·Secret (자체 개발 키) + 서버 IP 등록 | 결제완료 → 상품준비중 | `orders/products/delivery` | 주문 상품 상태 |
 | G마켓·옥션 | 판매자 ID, ESM 마스터 ID·Secret Key (신청·심사) + 서버 IP 등록 | 결제완료 → 주문확인 → 배송준비중 목록 | `Delivery/ShippingInfo` | `GetDeliveryStatus` |
 | 11번가 | 오픈API 키(180일마다 다시 발급) + 서버 IP 등록 | 결제완료 → 발주확인 | `reqdelivery` | `canceledorders` |
-| 카카오톡 스토어 | REST API 인증키 (셀러픽이 연동 대행사 승인을 받은 뒤, `KAKAO_ADMIN_KEY`) | 배송요청 → 주문확인 | `deliveries/invoices` | 주문 상태 |
+| 카카오톡 스토어 | REST API 인증키 (셀러픽이 연동 대행사 승인을 받은 뒤, `KAKAO_ADMIN_KEY`. 법인만 신청되고 위탁판매 지원 서비스는 심사 제외라 지금은 주문 엑셀로 안내) | 배송요청 → 주문확인 | `deliveries/invoices` | 주문 상태 |
 | 카페24 | 쇼핑몰 아이디 + 동의 화면 (`CAFE24_CLIENT_ID/SECRET`) | 상품준비중 → 배송준비중, 자사몰 주문만 | `orders/{id}/shipments` | 품목 상태 `C4x` |
 | 기타 판매처 | 주문 엑셀 올리기 | 파일 | 송장 파일 받아 판매처에 올리기 | 직접 |
 
@@ -79,6 +79,17 @@ npm run dev
 ```bash
 npm test
 ```
+
+## 배포
+
+고정 IP가 있는 Ubuntu 24.04 서버(메모리 2GB 이상, 80·443 포트 열기)에서:
+
+```bash
+sudo git clone <저장소 주소> /opt/sellerpick
+sudo bash /opt/sellerpick/deploy/setup.sh app.내도메인.kr
+```
+
+PostgreSQL, HTTPS(caddy), 정기 실행, 매일 백업까지 한 번에 잡고 판매처에 등록할 IP를 알려 준다. 도메인을 안 적으면 IP로 만든 임시 주소를 쓴다. 새 코드로 바꿀 때는 `git pull` 뒤 다시 실행한다. API 키는 `.env`에 넣고 `systemctl restart sellerpick`. **`.env`의 `APP_SECRET_KEY`를 잃으면 저장된 판매처 키와 고객 정보를 풀 수 없으니 따로 보관한다.**
 
 ## 운영
 
