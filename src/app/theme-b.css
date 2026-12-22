@@ -1,0 +1,85 @@
+/* B 위젯 타일 (2026-12-18 상협님: 앱 시안 B를 메인 앱으로).
+   globals.css 다음에 읽혀서 색·모서리·탭만 덮는다. 화면 마크업은 그대로 둔다.
+   회색 바탕 #F2F2F7 위 흰 타일(모서리 24), 테두리·그림자 없음. 주 버튼은 잉크 알약, 보조는 회색·흰 알약.
+   보라 #6B4EFF는 토글·체크·정상 점처럼 볼 것에만. 빨강 세모는 막힌 것만. 탭은 떠 있는 검은 알약(지금 탭만 글자).
+   시안: seller-app/index.html 의 "B 위젯 타일" 블록 */
+:root {
+  --bg: #f2f2f7; --bg2: #fff; --card: #fff; --card2: #ececf2; --line: #ebebf0; --line2: #dcdce4;
+  --ink: #1c1c28; --ink2: #3a3a4a; --sub: #6b6b7c; --mute: #77778a;
+  --brand: #1c1c28; --brand-hover: #34344a; --brand-dot: #6b4eff; --brand-soft: #efebff; --brand-text: #5b3ef0;
+  --vi: #6b4eff; --red: #d6383d; --sky: #8a8a99; --bad-bg: #fff0f0; --bad-line: #f6c9ca; --danger-bg: #fff0f0;
+  --tabs-bg: #1c1c28; --shadow: rgba(20, 20, 40, .22);
+  --r-card: 24px; --r-row: 20px; --r-btn: 99px; --r-in: 14px;
+  --ring: none;
+}
+
+.screen { padding: 12px 16px 120px; }
+.top { min-height: 56px; margin-bottom: 12px; }
+.top h1, .head h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+.ib { width: 44px; height: 44px; color: var(--ink); }
+.sec { margin-top: 28px; }
+.sec > h2 { margin: 0 4px 10px; }
+
+/* 판: 흰 타일 하나로, 테두리·그림자 없음 */
+.card, .panel, .mini, .dash > *, .dpwrap { border-radius: var(--r-card); box-shadow: none; }
+.mini { border-radius: 20px; }
+.alert, .note, .notice { border: 0; border-radius: 20px; background: var(--card); }
+.alert, .notice.bad { background: var(--card); color: var(--ink); }
+.note { background: var(--brand-soft); color: var(--brand-text); }
+
+/* 버튼은 알약. 바탕 위 보조 버튼은 흰 알약, 흰 판 안에서는 회색 알약 */
+.btn { border-radius: 99px; background: var(--card); font-weight: 700; }
+.btn:hover { background: var(--line2); }
+:is(.card, .panel, .dash, .mini, .notice) .btn:not(.primary):not(.danger):not(.link) { background: var(--card2); }
+.btn.primary { background: var(--brand); color: #fff; }
+.btn.primary:hover { background: var(--brand-hover); }
+.btn.block { min-height: 56px; }
+.btn.link { background: none; }
+.trow .go, .chips span { background: var(--card2); border-radius: 99px; }
+
+/* 입력: 바탕 위에선 흰 칸, 흰 판 안에선 회색 칸. 테두리 없이 누르면 보라 테두리 */
+input, textarea, select { border: 1.5px solid transparent; background: var(--card); }
+:is(.card, .panel, .auth) :is(input:not([type="checkbox"]):not([type="radio"]):not(.cb), textarea, select) { background: var(--bg); }
+input:focus, textarea:focus, select:focus { border-color: var(--vi); }
+.check input:checked, input.cb:checked { background-color: var(--vi); border-color: var(--vi); }
+.tg input:checked + i { background: var(--vi); }
+.tg input:focus-visible + i { outline-color: var(--vi); }
+
+/* 떠 있는 검은 알약 탭: 지금 탭만 흰 알약에 글자(글자는 크기 0으로 숨겨 화면 읽기에는 남김) */
+.tabs { display: flex; width: auto; gap: 4px; bottom: 16px; padding: 6px; border: 0; border-radius: 99px; background: var(--tabs-bg); backdrop-filter: none; box-shadow: 0 14px 30px -12px var(--shadow); }
+.tabs a { width: 48px; height: 48px; padding: 0; display: grid; place-items: center; border-radius: 99px; font-size: 0; gap: 0; color: #a1a1b3; }
+.tabs a:hover { color: #fff; }
+.tabs a[aria-current="page"] { width: auto; padding: 0 18px; display: flex; align-items: center; gap: 6px; background: #fff; color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; }
+.tabs .alarm { top: 8px; right: 8px; }
+
+/* 홈: 판 하나를 흰 타일 여러 개로 나눔. 넓은 화면에선 할 일 아래 두 칸 */
+.dash { background: none; box-shadow: none; overflow: visible; display: grid; gap: 12px; }
+.dash > * + * { border-top: 0; }
+.dash > * { background: var(--card); overflow: hidden; }
+.nlbl b { color: var(--ink); }
+.ntask h2 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+a.sline:hover { background: var(--card2); }
+@media (min-width: 700px) { .dash { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash > .next { grid-column: 1 / -1; } }
+
+/* 상담 말풍선 */
+.msg.cust { box-shadow: none; }
+.msg.bot { background: var(--brand-soft); }
+.sys { background: var(--card); border: 0; }
+
+/* 로그인·가입: 회색 바탕 위 흰 판, 워드마크는 잉크 */
+.auth .card { padding: 32px 24px; }
+.brand b { color: var(--ink); }
+.concepts button { box-shadow: none; }
+/* 로고는 잉크 한 색(시안 B: 초록 로고는 브랜드 참고 화면에만) */
+img[src="/logo.svg"] { filter: brightness(0); }
+
+/* 코치마크(components/coach.tsx): 짚는 곳만 밝게 뚫고 보라 테두리, 말풍선은 흰 판 */
+.cm { position: fixed; inset: 0; z-index: 90; }
+.cm-hole { position: fixed; border-radius: 24px; box-shadow: 0 0 0 3px var(--vi), 0 0 0 200vmax rgba(20, 20, 40, .6); transition: top 260ms var(--ease), left 260ms var(--ease), width 260ms var(--ease), height 260ms var(--ease); pointer-events: none; }
+.cm-tip { position: fixed; width: min(300px, calc(100vw - 32px)); background: var(--card); color: var(--ink); border-radius: 20px; padding: 18px 18px 14px; box-shadow: 0 18px 40px -16px rgba(0, 0, 0, .5); transition: top 260ms var(--ease), left 260ms var(--ease); }
+.cm-n { font-size: 12px; font-weight: 700; color: var(--brand-text); }
+.cm-tip h2 { font-size: 18px; font-weight: 800; margin: 4px 0 6px; }
+.cm-tip p { font-size: 14px; color: var(--sub); line-height: 1.5; }
+.cm-act { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+.cm-act .btn.link { min-height: 44px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .cm-hole, .cm-tip { transition: none; } }

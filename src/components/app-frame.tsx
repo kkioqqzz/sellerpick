@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { I, type IconName } from "./icons";
 
 const TABS: [string, IconName, string][] = [
-  ["/", "home", "홈"], ["/orders", "box", "주문"], ["/cs", "chat", "AI 상담"], ["/products", "doc", "상세페이지"], ["/more", "menu", "더보기"],
+  ["/", "home", "홈"], ["/orders", "box", "주문"], ["/cs", "chat", "AI 상담"], ["/products", "doc", "상품"], ["/more", "menu", "더보기"],
 ];
 // 더보기 아래 화면들은 더보기 탭을 켠다
 const MORE = ["/more", "/suppliers", "/credits", "/settings", "/automation", "/admin"];

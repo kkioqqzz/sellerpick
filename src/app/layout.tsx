@@ -1,4 +1,5 @@
 import "./globals.css";
+import "./theme-b.css"; // B 위젯 타일 디자인(globals 위에 덮음)
 // 상세페이지 제목 글꼴 (FONTS in lib/detail-design). 쓰는 글자 조각만 그때그때 내려받는다.
 import "@fontsource/black-han-sans/400.css";
 import "@fontsource/jua/400.css";
