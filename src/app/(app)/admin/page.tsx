@@ -3,7 +3,8 @@ import { requireAdmin } from "@/lib/auth";
 import { listSellersForAdmin } from "@/lib/admin";
 import { PLANS, type PlanId } from "@/lib/plans";
 import { discounted } from "@/lib/payouts";
-import { adminCreditsAction, adminPlanAction } from "../../actions";
+import { askLabel, openRequests } from "@/lib/billing";
+import { adminBillingAction, adminCreditsAction, adminPlanAction } from "../../actions";
 import { Flash, Top, won, type Search } from "@/components/ui";
 
 const day = (d: Date) => new Date(d).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" });
@@ -11,7 +12,7 @@ const day = (d: Date) => new Date(d).toLocaleDateString("ko-KR", { timeZone: "As
 // 운영자 화면: 계좌이체를 확인한 뒤 크레딧을 넣거나 요금제를 바꾼다. ADMIN_EMAILS 에 있는 계정만 열린다.
 export default async function Admin({ searchParams }: { searchParams: Search }) {
   await requireAdmin();
-  const sellers = await listSellersForAdmin();
+  const [sellers, asks] = await Promise.all([listSellersForAdmin(), openRequests()]);
   return (
     <>
       <Top title={`운영 · 셀러 ${sellers.length}명`} back="/more" />
@@ -20,7 +21,21 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
         <Link className="row" href="/admin/marketers"><span className="t"><b>마케터</b><small>링크 발급, 성과, 달마다 정산</small></span></Link>
         <Link className="row" href="/admin/payments"><span className="t"><b>입금 내역</b><small>받은 돈과 환불 기록</small></span></Link>
       </div>
-      <Flash searchParams={searchParams} ok={{ granted: "크레딧을 반영했어요.", planned: "요금제를 바꿨어요." }} />
+      <Flash searchParams={searchParams} ok={{ granted: "크레딧을 반영했어요.", planned: "요금제를 바꿨어요.", confirmed: "입금을 확인하고 켰어요.", rejected: "신청을 지웠어요." }} />
+      {asks.length > 0 && (
+        <div className="sec">
+          <h2>입금 확인 <small>{asks.length}건</small></h2>
+          <div className="panel">
+            {asks.map((r) => (
+              <div key={r.id} className="row" style={{ flexWrap: "wrap" }}>
+                <span className="t"><b>{r.depositor} · {won(r.amount_krw)}</b><small className="wrap">{askLabel(r)} · {r.name} ({r.email}) · {day(r.created_at)} 신청</small></span>
+                <form action={adminBillingAction.bind(null, r.id, true)}><button className="btn sm primary">입금 확인</button></form>
+                <form action={adminBillingAction.bind(null, r.id, false)}><button className="btn sm">지우기</button></form>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="panel">
         {sellers.map((x) => (
           <div key={x.id}>

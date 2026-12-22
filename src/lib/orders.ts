@@ -10,6 +10,8 @@ import { playautoMall } from "./markets-more";
 import { automationOf, autoOrderCandidates, autoPay } from "./automation";
 import { dueSlot } from "./schedule";
 import { CARRIERS } from "./carriers";
+import { DELAY_REASONS, kstDate } from "./market-base";
+import { sendDigest } from "./digest";
 import { syncMalls } from "./wholesale";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, readBook, templateFrom, toTsv, type SheetRow, type Template } from "./order-sheet";
 export { CARRIERS };
@@ -22,7 +24,11 @@ export type OrderRow = {
   carrier: string | null; tracking_number: string | null; push_error: string | null; cost_krw: number | null;
   pay_hold_reason: string | null; payout_id: string | null; cancel_reason: string | null; ship_by: Date;
   platform: Platform; temu_goods_id: string | null; market_ref: Record<string, any>;
+  claim_kind: ClaimKind | null; claim_note: string; claim_at: Date | null; claim_done_at: Date | null; delay_reason: string | null;
 };
+export type ClaimKind = "cancel" | "return" | "exchange";
+export const CLAIMS: Record<ClaimKind, string> = { cancel: "취소", return: "반품", exchange: "교환" };
+const claimOpen = (tx: Tx) => tx`(o.claim_at is not null and o.claim_done_at is null)`;
 
 /** 화면에 쓸 판매처 이름. 엑셀로 넣은 주문은 셀러가 적은 이름, 플레이오토 주문은 원래 쇼핑몰 이름. */
 export const marketName = (o: Pick<OrderRow, "platform" | "market_ref">) => o.market_ref.mall ?? PLATFORM_NAMES[o.platform];
@@ -46,7 +52,9 @@ export const listOrders = (sellerId: string) =>
     left join products p on p.id = o.product_id
     left join store_connections sc on sc.platform = o.platform
     left join suppliers s on s.id = coalesce(po.supplier_id, p.supplier_id)
-    order by o.ordered_at desc limit 300`);
+    where o.id in (select id from orders order by ordered_at desc limit 300) -- 끝나지 않은 주문은 오래돼도 모두 보인다
+      or o.status = 'new' or po.status in ('sent', 'shipped', 'push_failed') or ${claimOpen(tx)}
+    order by o.ordered_at desc`);
 
 type ConnRow = { platform: MarketCreds["platform"]; test_mode: boolean; access_token_enc: string | null; creds_enc: string | null };
 
@@ -68,13 +76,13 @@ export async function insertOrder(tx: Tx, sellerId: string, platform: Platform, 
 }) {
   const r = await tx`
     insert into orders (seller_id, platform, temu_parent_order_sn, temu_order_sn, temu_goods_id, temu_sku_id, product_id,
-      goods_name, spec, quantity, recipient_enc, recipient_masked, is_test, ordered_at, ship_by, market_ref)
+      goods_name, spec, quantity, recipient_enc, recipient_masked, is_test, ordered_at, ship_by, market_ref, sale_krw, fee_krw)
     values (${sellerId}, ${platform}, ${o.parentOrderSn}, ${o.orderSn}, ${o.goodsId}, ${o.skuId},
       coalesce(${o.productId}::uuid,
         (select id from products where ${platform} = 'temu' and temu_goods_id = ${o.goodsId} limit 1),
         (select product_id from product_links where platform = ${platform} and market_goods_id = ${o.goodsId})),
       ${o.goodsName}, ${o.spec}, ${o.quantity}, ${encrypt(JSON.stringify(o.recipient))}, ${maskRecipient(o.recipient)},
-      ${o.isTest}, ${o.orderedAt ?? new Date()}, ${o.shipBy ?? null}, ${tx.json(o.ref ?? {})})
+      ${o.isTest}, ${o.orderedAt ?? new Date()}, ${o.shipBy ?? null}, ${tx.json(o.ref ?? {})}, ${o.saleKrw ?? null}, ${o.feeKrw ?? null})
     on conflict (seller_id, platform, temu_order_sn) do nothing`;
   return r.count;
 }
@@ -110,6 +118,7 @@ export async function syncOrders(sellerId: string, plan: PlanId): Promise<number
     try {
       added += await pullOrders(sellerId, m, markets.map((x) => x.platform));
       await syncCancellations(sellerId, m);
+      await syncClaims(sellerId, m);
       await withSeller(sellerId, (tx) => tx`
         update store_connections set last_sync_at = now(), last_sync_error = null where platform = ${m.platform}`);
     } catch (e) {
@@ -163,7 +172,7 @@ export async function runAutoOrder(sellerId: string, plan: PlanId) {
   let sent = auto.length ? (await approveOrders(sellerId, plan, auto, true)).sent : 0;
   if (!hasFeature(plan, "approvalOrder")) return sent;
   const rest = await withSeller(sellerId, (tx) => tx`
-    select o.id from orders o join products p on p.id = o.product_id where o.status = 'new' and p.supplier_id is not null`);
+    select o.id from orders o join products p on p.id = o.product_id where o.status = 'new' and p.supplier_id is not null and not ${claimOpen(tx)}`);
   if (rest.length) sent += (await approveOrders(sellerId, plan, rest.map((r) => r.id as string))).sent;
   return sent;
 }
@@ -178,14 +187,17 @@ export async function approveOrders(sellerId: string, plan: PlanId, orderIds: st
   await withSeller(sellerId, async (tx) => {
     for (const id of orderIds) {
       const [o] = await tx`
-        select o.id, o.goods_name, p.supplier_id, coalesce(p.cost_krw, 0) * o.quantity as cost
-        from orders o left join products p on p.id = o.product_id
-        where o.id = ${id} and o.status = 'new' for update of o`;
+        select o.id, o.goods_name, o.platform, o.temu_parent_order_sn as parent, p.supplier_id, coalesce(p.cost_krw, 0) * o.quantity as cost, coalesce(s.ship_fee_krw, 0) as ship
+        from orders o left join products p on p.id = o.product_id left join suppliers s on s.id = p.supplier_id
+        where o.id = ${id} and o.status = 'new' and not ${claimOpen(tx)} for update of o`;
       if (!o) continue;
       if (!o.supplier_id) { skipped.push(o.goods_name); continue; }
+      // 배송비는 고객 주문 하나(같은 공급처)에 한 번만. 겹쳐 들어와도 두 번 붙지 않게 줄을 세운다.
+      if (o.ship) await tx`select pg_advisory_xact_lock(hashtext(${`ship:${sellerId}:${o.supplier_id}:${o.parent}`}))`;
+      const ship = o.ship && !(await sameParcel(tx, o.supplier_id, o.platform, o.parent, o.id)).length ? o.ship : 0;
       const r = await tx`
-        insert into purchase_orders (seller_id, supplier_id, order_id, cost_krw)
-        values (${sellerId}, ${o.supplier_id}, ${o.id}, ${o.cost}) on conflict (order_id) do nothing`;
+        insert into purchase_orders (seller_id, supplier_id, order_id, cost_krw, ship_krw)
+        values (${sellerId}, ${o.supplier_id}, ${o.id}, ${o.cost + ship}, ${ship}) on conflict (order_id) do nothing`;
       await tx`update orders set status = 'ordered' where id = ${o.id}`;
       if (r.count) sent.push(o.id);
     }
@@ -196,6 +208,12 @@ export async function approveOrders(sellerId: string, plan: PlanId, orderIds: st
   }
   return { sent: sent.length, skipped };
 }
+
+/** 같은 고객 주문에서 같은 공급처로 간 다른 발주(합포장). */
+const sameParcel = (tx: Tx, supplierId: string, platform: string, parent: string, notOrder: string) => tx`
+  select po.id, po.payout_id from purchase_orders po join orders o on o.id = po.order_id
+  where po.supplier_id = ${supplierId} and o.platform = ${platform} and o.temu_parent_order_sn = ${parent} and o.id <> ${notOrder} and po.status <> 'canceled'
+  order by po.payout_id nulls first`;
 
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
 
@@ -212,13 +230,13 @@ async function templateOf(sellerId: string, supplierId: string) {
 /** 발주서에 담을 발주: onlyNew 면 아직 안 보낸 것만(같은 주문을 두 번 보내 중복 발송되는 걸 막는다). 담은 발주는 보낸 것으로 표시한다. */
 async function sheetRows(sellerId: string, supplierId: string, opts: { poIds?: string[]; onlyNew?: boolean }, sender: { name: string; phone: string }) {
   const rows = (await openPurchaseOrders(sellerId, supplierId, opts.poIds))
-    .filter((r) => r.status === "sent" && (!opts.onlyNew || !r.sheet_sent_at));
+    .filter((r) => r.status === "sent" && !r.claim_open && (!opts.onlyNew || !r.sheet_sent_at));
   if (rows.length) await withSeller(sellerId, (tx) => tx`
     update purchase_orders set sheet_sent_at = coalesce(sheet_sent_at, now()) where id = any(${rows.map((r) => r.id)}::uuid[])`);
   const newIds = rows.filter((r) => !r.sheet_sent_at).map((r) => r.id);
   return { newIds, rows: rows.map((r): SheetRow => ({
     orderNo: r.temu_order_sn, orderDate: new Date(r.ordered_at).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }),
-    code: r.supplier_code, goods: r.goods_name, option: r.spec, qty: r.quantity, cost: r.cost_krw,
+    code: r.supplier_code, goods: r.goods_name, option: r.spec, qty: r.quantity, cost: r.cost_krw - r.ship_krw,
     name: r.recipient.name, phone: r.recipient.phone, zip: r.recipient.postCode, addr: r.recipient.address, memo: r.recipient.memo,
     sender: sender.name, senderPhone: sender.phone,
   })) };
@@ -243,13 +261,13 @@ export async function sheetText(sellerId: string, supplierId: string, onlyNew: b
 }
 
 type OpenPoRow = {
-  id: string; status: "sent" | "shipped" | "push_failed"; carrier: string | null; tracking_number: string | null; cost_krw: number; supplier_code: string;
+  id: string; status: "sent" | "shipped" | "push_failed"; carrier: string | null; tracking_number: string | null; cost_krw: number; ship_krw: number; claim_open: boolean; supplier_code: string;
   temu_order_sn: string; goods_name: string; spec: string; quantity: number; recipient_enc: string; is_test: boolean; mall_order_no: string | null; mall_sending_at: Date | null; mall_note: string | null; mall_options: Record<string, string> | null; sent_at: Date; sheet_sent_at: Date | null; ordered_at: Date;
 };
 
 export async function openPurchaseOrders(sellerId: string, supplierId?: string, onlyPoIds?: string[]) {
   const rows = await withSeller(sellerId, (tx) => tx<OpenPoRow[]>`
-    select po.id, po.status, po.carrier, po.tracking_number, po.cost_krw, po.sheet_sent_at, po.mall_order_no, po.mall_sending_at, po.mall_note, coalesce(p.supplier_code, '') as supplier_code, p.mall_options,
+    select po.id, po.status, po.carrier, po.tracking_number, po.cost_krw, po.ship_krw, ${claimOpen(tx)} as claim_open, po.sheet_sent_at, po.mall_order_no, po.mall_sending_at, po.mall_note, coalesce(p.supplier_code, '') as supplier_code, p.mall_options,
       o.temu_order_sn, o.goods_name, o.spec, o.quantity, o.recipient_enc, o.is_test, o.ordered_at, po.sent_at
     from purchase_orders po join orders o on o.id = po.order_id left join products p on p.id = o.product_id
     where po.status in ('sent', 'shipped', 'push_failed')
@@ -481,16 +499,22 @@ export async function markPaid(sellerId: string, supplierId: string, memo: strin
  */
 export async function cancelOrder(sellerId: string, orderId: string, reason: string) {
   await withSeller(sellerId, async (tx) => {
-    const [o] = await tx`select id, status from orders where id = ${orderId} for update`;
+    const [o] = await tx`select id, status, platform, temu_parent_order_sn from orders where id = ${orderId} for update`;
     if (!o || o.status === "canceled") return;
     const [po] = await tx`select * from purchase_orders where order_id = ${orderId} for update`;
     if (po && !["sent", "canceled"].includes(po.status)) throw new Error("공급사가 이미 보낸 주문이에요. 반품으로 처리해 주세요");
     await tx`update orders set status = 'canceled', cancel_reason = ${reason} where id = ${orderId}`;
     if (po && po.status === "sent") {
       await tx`update purchase_orders set status = 'canceled' where id = ${po.id}`;
+      // 합포장이라 나머지가 그대로 나가면 배송비는 남은 발주로 옮긴다(이미 지급했으면 배송비는 빼고 돌려받는다).
+      const [rest] = po.ship_krw ? await sameParcel(tx, po.supplier_id, o.platform, o.temu_parent_order_sn, orderId) : [];
+      if (rest && !po.payout_id && !rest.payout_id) {
+        await tx`update purchase_orders set cost_krw = cost_krw + ${po.ship_krw}, ship_krw = ${po.ship_krw} where id = ${rest.id}`;
+        await tx`update purchase_orders set cost_krw = cost_krw - ship_krw, ship_krw = 0 where id = ${po.id}`;
+      }
       if (po.payout_id) await tx`
         insert into supplier_claims (seller_id, supplier_id, po_id, amount_krw)
-        values (${sellerId}, ${po.supplier_id}, ${po.id}, ${po.cost_krw}) on conflict (po_id) do nothing`;
+        values (${sellerId}, ${po.supplier_id}, ${po.id}, ${po.cost_krw - (rest ? po.ship_krw : 0)}) on conflict (po_id) do nothing`;
     }
   });
 }
@@ -507,6 +531,71 @@ async function syncCancellations(sellerId: string, m: MarketCreds) {
       await cancelOrder(sellerId, o.id, `${PLATFORM_NAMES[m.platform]}에서 취소됨`).catch((e) => console.error("취소 반영 실패", o.id, e));
     }
   }
+}
+
+/** 판매처에 들어온 취소·반품·교환 요청을 표시한다. 요청이 열려 있는 동안은 발주를 내보내지 않는다. 승인·환불은 셀러가 판매처에서 한다. */
+async function syncClaims(sellerId: string, m: MarketCreds) {
+  const found = await market.claims(m, new Date(Date.now() - 3 * 864e5));
+  if (found.length) await withSeller(sellerId, async (tx) => {
+    for (const c of found) {
+      const mine = tx`platform = ${m.platform} and temu_order_sn = ${c.orderSn} and status <> 'canceled'`;
+      if (c.state === "rejected") await tx`update orders set claim_kind = null, claim_at = null, claim_done_at = null, claim_note = '' where ${mine} and claim_done_at is null`;
+      // 셀러가 이미 끝냈다고 한 요청은 다시 열지 않는다.
+      else if (c.state === "open") await tx`
+        update orders set claim_kind = ${c.kind}, claim_at = now(), claim_done_at = null, claim_note = ${c.note.slice(0, 200)}
+        where ${mine} and claim_kind is distinct from ${c.kind}`;
+      else await tx`
+        update orders set claim_kind = ${c.kind}, claim_at = coalesce(claim_at, now()), claim_done_at = now()
+        where ${mine} and (claim_kind is distinct from ${c.kind} or claim_done_at is null)`;
+    }
+  });
+}
+
+/** 셀러가 직접 적는 반품·교환·취소 요청(판매처가 알려 주지 않는 곳). */
+export async function openClaim(sellerId: string, orderId: string, kind: string, note: string) {
+  if (!Object.hasOwn(CLAIMS, kind)) throw new Error("반품·교환·취소 중에서 골라 주세요");
+  const r = await withSeller(sellerId, (tx) => tx`
+    update orders set claim_kind = ${kind}, claim_at = now(), claim_done_at = null, claim_note = ${note.slice(0, 200)} where id = ${orderId} and status = 'ordered'`);
+  if (!r.count) throw new Error("발주한 주문만 접수할 수 있어요");
+}
+
+/** 고객이 거둬들였거나 판매처에서 거절한 요청을 없애고 원래대로 진행한다. 판매처에 요청이 남아 있으면 다음 수집 때 다시 표시된다. */
+export const dropClaim = (sellerId: string, orderId: string) => withSeller(sellerId, (tx) => tx`
+  update orders set claim_kind = null, claim_at = null, claim_note = '' where id = ${orderId} and claim_done_at is null`);
+
+/** 환불·교환까지 끝냈다. 공급처에서 돌려받을 돈이 있으면 환급 대기로 남겨 다음 지급에서 뺀다. */
+export async function finishClaim(sellerId: string, orderId: string, refundKrw: number) {
+  await withSeller(sellerId, async (tx) => {
+    const [o] = await tx`
+      update orders o set claim_done_at = now() where o.id = ${orderId} and ${claimOpen(tx)}
+      returning (select row_to_json(po) from purchase_orders po where po.order_id = o.id) as po`;
+    if (!o) throw new Error("이미 끝낸 요청이에요");
+    if (!refundKrw) return;
+    if (!o.po || refundKrw > o.po.cost_krw) throw new Error("공급처에 낸 금액보다 많이 돌려받을 수는 없어요");
+    await tx`
+      insert into supplier_claims (seller_id, supplier_id, po_id, amount_krw) values (${sellerId}, ${o.po.supplier_id}, ${o.po.id}, ${refundKrw})
+      on conflict (po_id) do nothing`;
+  });
+}
+
+/**
+ * 발송지연. 스마트스토어는 공식 API로 판매처에 바로 알리고, 다른 판매처는 셀러가 판매처 화면에서 처리한 날짜를 적어 기한만 맞춘다.
+ * 새 기한은 그날 밤까지다.
+ */
+export async function delayOrder(sellerId: string, orderId: string, day: string, reason: string) {
+  const due = kstDate(`${day} 23:59:59`);
+  if (!due || !/^\d{4}-\d\d-\d\d$/.test(day) || +due < Date.now() || +due > Date.now() + 90 * 864e5) throw new Error("보낼 수 있는 날짜를 골라 주세요(90일 안)");
+  if (!Object.hasOwn(DELAY_REASONS, reason)) throw new Error("이유를 골라 주세요");
+  const [o] = await withSeller(sellerId, (tx) => tx`
+    select o.* from orders o left join purchase_orders po on po.order_id = o.id
+    where o.id = ${orderId} and (o.status = 'new' or (o.status = 'ordered' and po.status = 'sent'))`);
+  if (!o) throw new Error("아직 안 보낸 주문만 미룰 수 있어요");
+  if (o.platform === "naver" && !o.is_test) {
+    const m = (await liveMarkets(sellerId)).find((x) => x.platform === "naver");
+    if (!m) throw new Error("스마트스토어 연결이 꺼져 있어요. 설정에서 연결해 주세요");
+    await market.delay(m, { orderSn: o.temu_order_sn, parentOrderSn: o.temu_parent_order_sn, ref: o.market_ref }, due, reason);
+  }
+  await withSeller(sellerId, (tx) => tx`update orders set ship_by = ${due}, delay_reason = ${reason} where id = ${orderId}`);
 }
 
 /** 환급 대기 정리: 공급사가 돈을 돌려줬거나(refunded) 예치금으로 돌려줬을 때(deposit). */
@@ -535,18 +624,33 @@ export const recentCanceled = (sellerId: string, supplierId: string) =>
 export const listPayouts = (sellerId: string, supplierId: string) =>
   withSeller(sellerId, (tx) => tx`select * from payouts where supplier_id = ${supplierId} order by paid_at desc limit 50`);
 
-/** 유료 셀러를 모두 돈다(정기 실행용): 주문을 가져온 뒤, 시각이 된 공급처에 발주서를 보낸다. */
+const g = globalThis as unknown as { __syncing?: boolean };
+
+/**
+ * 유료 셀러를 모두 돈다(정기 실행용): 주문을 가져온 뒤, 시각이 된 공급처에 발주서를 보낸다. 다섯 명씩 동시에 돌고,
+ * 앞 실행이 안 끝났으면 겹쳐 돌지 않는다.
+ * shortcut: 겹침은 서버 한 대 안에서만 막는다. 앱 서버를 여러 대로 늘리면 DB 잠금으로 옮긴다.
+ */
 export async function syncAllSellers() {
+  if (g.__syncing) return { skipped: "앞 실행이 아직 도는 중" };
+  g.__syncing = true;
+  try { return await syncEach(); } finally { g.__syncing = false; }
+}
+
+async function syncEach() {
   const sellers = await sql`
     select s.id, s.plan from sellers s where s.plan in ('standard', 'pro') and (s.plan_until is null or s.plan_until > now())
       and (exists (select 1 from store_connections c where c.seller_id = s.id and not c.test_mode)
         or exists (select 1 from automation_settings a where a.seller_id = s.id and a.auto_order)
         or exists (select 1 from suppliers m where m.seller_id = s.id and m.mall_session_enc is not null))`;
   const result: Record<string, number | string> = {};
-  for (const s of sellers) {
+  const one = async (s: { id: string; plan: PlanId }) => {
     try { result[s.id] = await syncOrders(s.id, s.plan); } catch (e) { result[s.id] = (e as Error).message; }
     await syncMalls(s.id, s.plan).catch((e) => console.error("도매몰 동기화 실패", s.id, e));
     await sendScheduled(s.id, s.plan).catch((e) => console.error("시간 맞춘 발주 실패", s.id, e));
-  }
+    await sendDigest(s.id).catch((e) => console.error("알림 메일 실패", s.id, e));
+  };
+  const queue = sellers.values();
+  await Promise.all(Array.from({ length: 5 }, async () => { for (const s of queue) await one(s as unknown as { id: string; plan: PlanId }); }));
   return result;
 }

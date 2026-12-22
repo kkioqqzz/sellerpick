@@ -43,9 +43,10 @@ export async function placeMallOrders(sellerId: string, supplierId: string, auto
   const { api, c } = await open(sellerId, supplierId);
   const [{ name: shop }] = await sql`select name from sellers where id = ${sellerId}`;
   const waiting = await withSeller(sellerId, (tx) => tx`
-    select po.id, po.cost_krw, o.spec, p.id as product_id, p.mall_options from purchase_orders po
+    select po.id, po.cost_krw, po.ship_krw, o.spec, p.id as product_id, p.mall_options from purchase_orders po
     join orders o on o.id = po.order_id left join products p on p.id = o.product_id
     where po.supplier_id = ${supplierId} and po.status = 'sent' and po.sheet_sent_at is null and po.mall_order_no is null and not o.is_test
+      and (o.claim_at is null or o.claim_done_at is not null) -- 취소·반품 요청이 열린 주문은 사지 않는다
       and (not ${auto} or po.mall_note is null) -- 한 번 막힌 주문은 셀러가 고친 뒤에만 다시 넣는다
     order by po.mall_note nulls first, po.sent_at limit ${BATCH}`);
   let placed = 0;
@@ -77,7 +78,7 @@ export async function placeMallOrders(sellerId: string, supplierId: string, auto
       const [l] = await openPurchaseOrders(sellerId, supplierId, [po.id]);
       if (!l) continue;
       const no = await api.order(c, { code: l.supplier_code.trim(), option, qty: l.quantity, recipient: l.recipient, shop, orderNo: l.temu_order_sn },
-        auto ? { goods: po.cost_krw, total: claim.limit! } : null);
+        { goods: po.cost_krw - po.ship_krw || Infinity, total: auto ? claim.limit! : Infinity }); // 공급가를 안 적은 상품은 견줄 값이 없다
       await placedAs(sellerId, po.id, no);
       placed++;
     } catch (e) {
@@ -165,6 +166,32 @@ async function pullTracking(sellerId: string, supplierId: string) {
   return done;
 }
 
+/** 도매몰 상품이 품절·판매 종료됐거나 공급가보다 비싸졌는지 12시간에 한 번 본다. 한 번에 20개씩만 물어본다. */
+export async function checkMallItems(sellerId: string, supplierId: string) {
+  const due = await withSeller(sellerId, (tx) => tx`
+    update products set mall_checked_at = now() where id in (
+      select id from products where supplier_id = ${supplierId} and supplier_code <> '' and (mall_checked_at is null or mall_checked_at < now() - interval '12 hours')
+      order by mall_checked_at nulls first limit 20 for update skip locked)
+    returning id, supplier_code, cost_krw, mall_alert`);
+  if (!due.length) return;
+  const { api, c } = await open(sellerId, supplierId);
+  if (!api.item) return;
+  for (const p of due) {
+    const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
+    let msg: string | null;
+    try {
+      const it = await api.item(c, p.supplier_code.trim()), now = it.price(1);
+      msg = !it.selling ? "도매몰에서 판매가 끝났어요. 판매처에서도 품절로 바꿔 주세요"
+        : it.stock === 0 ? "도매몰에서 품절됐어요. 판매처에서도 품절로 바꿔 주세요"
+        : p.cost_krw && now != null && now > p.cost_krw ? `공급가가 ${won(p.cost_krw)}에서 ${won(now)}으로 올랐어요. 판매가를 확인해 주세요` : null;
+    } catch (e) {
+      if (!(e instanceof MallError) || e.unsure) continue; // 연결 문제는 다음에 다시
+      msg = `도매몰에서 상품을 찾지 못했어요. ${e.message}`;
+    }
+    if (msg !== p.mall_alert) await withSeller(sellerId, (tx) => tx`update products set mall_alert = ${msg}, mall_alert_at = now() where id = ${p.id}`);
+  }
+}
+
 /** 정기 실행: 연결된 도매몰마다 송장을 가져오고, 믿고 맡긴 곳이면(자동 발주 켬) 새 발주를 넣는다. */
 export async function syncMalls(sellerId: string, plan: PlanId) {
   const { sups, auto } = await withSeller(sellerId, async (tx) => ({
@@ -176,6 +203,7 @@ export async function syncMalls(sellerId: string, plan: PlanId) {
   for (const s of sups) {
     try {
       await pullTracking(sellerId, s.id);
+      await checkMallItems(sellerId, s.id);
       if (auto && s.trusted && s.fresh) await placeMallOrders(sellerId, s.id, true);
     } catch (e) {
       if (!(e instanceof MallError)) console.error("도매몰 동기화 실패", s.id, e);

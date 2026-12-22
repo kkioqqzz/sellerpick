@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { logInAction } from "../actions";
+import { LegalFooter } from "@/components/legal";
 import { Flash, type Search } from "@/components/ui";
 
 export default function Login({ searchParams }: { searchParams: Search }) {
@@ -17,6 +18,7 @@ export default function Login({ searchParams }: { searchParams: Search }) {
         <button className="btn primary">로그인</button>
         <p className="sub small" style={{ marginTop: 16 }}>처음이세요? <Link href="/signup">가입하기</Link> · <Link href="/forgot">비밀번호 찾기</Link></p>
       </form>
+      <LegalFooter />
     </main>
   );
 }

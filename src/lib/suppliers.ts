@@ -14,7 +14,7 @@ export type Supplier = {
   id: string; name: string; connect_type: ConnectType; contact_email: string | null; memo: string;
   link_token_enc: string | null; open_count: number; unpaid_krw: number;
   trusted: boolean; deposit_krw: number; claims_krw: number;
-  order_times: string[] | null;
+  order_times: string[] | null; ship_fee_krw: number;
   mall: Mall | null; mall_session_enc: string | null; mall_error: string | null;
 };
 
@@ -58,6 +58,12 @@ export async function setSupplierMail(sellerId: string, id: string, emails: stri
     if (s?.connect_type === "email" && !list.length) throw new Error("이메일 발주서 공급사는 이메일 주소가 필요해요");
     await tx`update suppliers set contact_email = ${list.join(", ") || null}, order_times = ${times}, last_scheduled_at = now() where id = ${id}`;
   });
+}
+
+/** 공급처가 주문마다 받는 배송비. 다음 발주부터 붙는다. */
+export async function setShipFee(sellerId: string, id: string, won: number) {
+  if (won > 100_000) throw new Error("배송비를 확인해 주세요");
+  await withSeller(sellerId, (tx) => tx`update suppliers set ship_fee_krw = ${won} where id = ${id}`);
 }
 
 export async function rotateLink(sellerId: string, id: string) {

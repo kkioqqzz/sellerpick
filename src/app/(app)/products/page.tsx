@@ -30,6 +30,7 @@ export default async function Products({ searchParams }: { searchParams: Search 
               <div className="grow">
                 <p className="title">{p.detail?.goodsName ?? p.title}</p>
                 <p className="sub small">판매가 {won(p.price_krw)} · 공급가 {won(p.cost_krw)}</p>
+                {p.mall_alert && <p className="small" style={{ color: "var(--red)" }}>{p.mall_alert}</p>}
               </div>
               <StatusDot status={p.status} />
             </Link>

@@ -4,7 +4,7 @@ import { withSeller } from "./db";
 import bcrypt from "bcryptjs";
 import { appCreds, confirmShipment, fetchOrderStatuses, fetchRecipient, fetchUnshippedOrders, TEMU_CANCELED, type Recipient, type TemuCreds } from "./temu";
 import {
-  FORMS, MarketError, carrierCode, kstDay, kstIso, ready, type KeyPlatform, type MarketOrderLine, type OpenOrder, type Platform, type Shipment,
+  DELAY_REASONS, FORMS, MarketError, carrierCode, kstDay, kstIso, ready, type KeyPlatform, type MarketOrderLine, type MarketClaim, type OpenOrder, type Platform, type Shipment,
 } from "./market-base";
 import { auction, cafe24, cafe24Exchange, elevenst, gmarket, kakao, playauto, toss } from "./markets-more";
 
@@ -45,6 +45,9 @@ async function coupangCall<T = any>(c: CoupangCreds, method: string, path: strin
   return j as T;
 }
 
+/** v5 는 금액을 { units } 로, v4 는 숫자로 준다. */
+const money = (v: any): number | null => { const n = Number(v?.units ?? v ?? NaN); return Number.isFinite(n) ? n : null; };
+
 const ordersheets = (c: CoupangCreds, v: "v4" | "v5") => `/v2/providers/openapi/apis/api/${v}/vendors/${c.vendorId}/ordersheets`;
 
 const coupang: Adapter = {
@@ -71,7 +74,7 @@ const coupang: Adapter = {
               parentOrderSn: String(o.orderId), orderSn: `${o.shipmentBoxId}-${it.vendorItemId}`,
               goodsId: String(it.sellerProductId ?? it.vendorItemId), skuId: String(it.vendorItemId),
               goodsName: it.sellerProductName || it.vendorItemName, spec: it.sellerProductItemName || it.vendorItemName || "",
-              quantity: qty, orderedAt: new Date(o.orderedAt ?? o.paidAt ?? Date.now()), shipBy: null,
+              quantity: qty, saleKrw: money(it.salesPrice) == null ? null : money(it.salesPrice)! * qty, orderedAt: new Date(o.orderedAt ?? o.paidAt ?? Date.now()), shipBy: null,
               recipient: { name: rc.name ?? "", phone: rc.safeNumber ?? "", postCode: rc.postCode ?? "", address: [rc.addr1, rc.addr2].filter(Boolean).join(" "), memo: o.parcelPrintMessage || undefined },
               ref: { shipmentBoxId: o.shipmentBoxId, orderId: o.orderId, vendorItemId: it.vendorItemId },
             });
@@ -162,22 +165,30 @@ const naverDetails = async (c: NaverCreds, ids: string[]) => {
   return out;
 };
 
+/** 변경 내역을 24시간씩 끊어 읽는다. 시간순이라 같은 상품주문은 뒤에 온 것이 최신이다. */
+async function naverChanges(c: NaverCreds, since: Date) {
+  const out: any[] = [];
+  for (let from = since.getTime(); from < Date.now(); from += 864e5) {
+    let query: Record<string, string> = { lastChangedFrom: kstIso(new Date(from)), lastChangedTo: kstIso(new Date(Math.min(from + 864e5 - 1, Date.now()))) };
+    for (let page = 0; page < 40; page++) {
+      const r = await naverCall(c, "GET", "/v1/pay-order/seller/product-orders/last-changed-statuses", { query });
+      out.push(...(r.data?.lastChangeStatuses ?? []));
+      const more = r.data?.more;
+      if (!more) break;
+      query = { ...query, lastChangedFrom: more.moreFrom, moreSequence: more.moreSequence };
+    }
+  }
+  return out;
+}
+
+const NAVER_CLAIMS: Record<string, MarketClaim["kind"]> = { CANCEL: "cancel", ADMIN_CANCEL: "cancel", RETURN: "return", EXCHANGE: "exchange" };
+
 const naver: Adapter = {
   check: (c: NaverCreds) => { naverTokens.delete(c.clientId); return naverToken(c); },
 
-  /** 변경 내역에서 결제완료(PAYED) 상품주문을 모아 상세를 받고, 발주 확인까지 해 둔다. 조회는 24시간 단위. */
+  /** 변경 내역에서 결제완료(PAYED) 상품주문을 모아 상세를 받고, 발주 확인까지 해 둔다. */
   async fetchNew(c: NaverCreds, since: Date): Promise<MarketOrderLine[]> {
-    const ids = new Set<string>();
-    for (let from = since.getTime(); from < Date.now(); from += 864e5) {
-      let query: Record<string, string> = { lastChangedFrom: kstIso(new Date(from)), lastChangedTo: kstIso(new Date(Math.min(from + 864e5 - 1, Date.now()))) };
-      for (let page = 0; page < 40; page++) {
-        const r = await naverCall(c, "GET", "/v1/pay-order/seller/product-orders/last-changed-statuses", { query });
-        for (const x of r.data?.lastChangeStatuses ?? []) if (x.productOrderStatus === "PAYED") ids.add(x.productOrderId);
-        const more = r.data?.more;
-        if (!more) break;
-        query = { ...query, lastChangedFrom: more.moreFrom, moreSequence: more.moreSequence };
-      }
-    }
+    const ids = new Set((await naverChanges(c, since)).filter((x) => x.productOrderStatus === "PAYED").map((x) => x.productOrderId as string));
     const rows = (await naverDetails(c, [...ids])).filter((x) => x.productOrder?.productOrderStatus === "PAYED");
     const unconfirmed = rows.filter((x) => x.productOrder.placeOrderStatus !== "OK").map((x) => x.productOrder.productOrderId);
     for (let i = 0; i < unconfirmed.length; i += 30) {
@@ -188,7 +199,8 @@ const naver: Adapter = {
       return {
         parentOrderSn: String(order.orderId), orderSn: String(p.productOrderId), goodsId: p.productId ? String(p.productId) : null,
         skuId: p.optionCode ? String(p.optionCode) : null, goodsName: p.productName, spec: p.productOption || "기본",
-        quantity: p.remainQuantity ?? p.quantity, orderedAt: new Date(order.paymentDate ?? order.orderDate),
+        quantity: p.remainQuantity ?? p.quantity, saleKrw: p.totalPaymentAmount ?? null,
+        feeKrw: p.totalPaymentAmount != null && p.expectedSettlementAmount != null ? Math.max(0, p.totalPaymentAmount - p.expectedSettlementAmount) : null, orderedAt: new Date(order.paymentDate ?? order.orderDate),
         shipBy: p.shippingDueDate ? new Date(p.shippingDueDate) : null,
         recipient: { name: a.name ?? "", phone: a.tel1 ?? "", postCode: a.zipCode ?? "", address: [a.baseAddress, a.detailedAddress].filter(Boolean).join(" "), memo: p.shippingMemo || undefined },
         ref: { productOrderId: String(p.productOrderId) },
@@ -200,6 +212,24 @@ const naver: Adapter = {
     const rows = await naverDetails(c, open.map((o) => o.ref.productOrderId));
     return new Set(rows.filter(({ productOrder: p }) => p.productOrderStatus === "CANCELED" || p.claimStatus === "CANCEL_DONE")
       .map(({ productOrder: p }) => String(p.productOrderId)));
+  },
+
+  async claims(c: NaverCreds, since: Date): Promise<MarketClaim[]> {
+    const last = new Map<string, MarketClaim>();
+    for (const x of await naverChanges(c, since)) {
+      const kind = NAVER_CLAIMS[x.claimType], st = String(x.claimStatus ?? "");
+      if (!kind || !st) continue;
+      last.set(String(x.productOrderId), { orderSn: String(x.productOrderId), kind, note: "", state: st.endsWith("_REJECT") ? "rejected" : /(CANCEL|RETURN|EXCHANGE)_DONE$/.test(st) ? "done" : "open" });
+    }
+    return [...last.values()];
+  },
+
+  async delay(c: NaverCreds, o: OpenOrder, due: Date, reason: string) {
+    const r = await naverCall(c, "POST", `/v1/pay-order/seller/product-orders/${o.ref.productOrderId}/delay`, { body: {
+      dispatchDueDate: kstIso(due), delayedDispatchReason: reason, dispatchDelayedDetailedReason: DELAY_REASONS[reason as keyof typeof DELAY_REASONS],
+    } });
+    const fail = r.data?.failProductOrderInfos?.[0];
+    if (fail) throw new MarketError(`스마트스토어 발송지연 실패: ${fail.message ?? fail.code}`);
   },
 
   async ship(c: NaverCreds, s: Shipment) {
@@ -234,6 +264,9 @@ type Adapter = {
   fetchNew: (c: any, since: Date) => Promise<MarketOrderLine[]>;
   canceled: (c: any, open: OpenOrder[]) => Promise<Set<string>>;
   ship: (c: any, s: Shipment) => Promise<void>;
+  /** 취소·반품·교환 요청. 없는 판매처는 셀러가 주문 화면에서 직접 접수한다. */
+  claims?: (c: any, since: Date) => Promise<MarketClaim[]>;
+  delay?: (c: any, o: OpenOrder, due: Date, reason: string) => Promise<void>;
   /** 연결 저장 전 확인. 틀리면 판매처 오류를 그대로 던진다. */
   check?: (c: any) => Promise<unknown>;
 };
@@ -246,6 +279,8 @@ export const market = {
   fetchNew: (m: MarketCreds, since: Date) => ADAPTERS[m.platform].fetchNew(m.creds, since),
   canceled: (m: MarketCreds, open: OpenOrder[]) => ADAPTERS[m.platform].canceled(m.creds, open),
   ship: (m: MarketCreds, s: Shipment) => ADAPTERS[m.platform].ship(m.creds, s),
+  claims: async (m: MarketCreds, since: Date) => (await ADAPTERS[m.platform].claims?.(m.creds, since)) ?? [],
+  delay: async (m: MarketCreds, o: OpenOrder, due: Date, reason: string) => ADAPTERS[m.platform].delay?.(m.creds, o, due, reason),
 };
 
 /** 저장된 연결 한 줄 → 실제 호출에 쓸 인증 정보. 테스트 모드거나 정보가 모자라면 null. */

@@ -1,4 +1,4 @@
-import { MallError, mallFetch, type MallAdapter } from "./mall-base";
+import { MallError, assertPrice, mallFetch, type MallAdapter, type MallItem } from "./mall-base";
 import { normPhone } from "./order-sheet";
 
 // 도매꾹·도매매 공식 Private API(openapi.domeggook.com, 주문서 생성 연동 가이드 4.3).
@@ -34,6 +34,29 @@ export function splitAddress(a: string): [string, string] {
   return m ? [m[1], m[2] || "-"] : [s, "-"];
 }
 
+/** 수량별 값 "1+3800|20+3500" 에서 그 수량의 값. 그냥 숫자면 그대로. */
+export function tier(v: unknown, qty: number): number | null {
+  const rows = String(v ?? "").split("|").map((x) => x.split("+").map(Number));
+  if (rows.length === 1 && rows[0].length === 1) return String(v ?? "").trim() && Number.isFinite(rows[0][0]) ? rows[0][0] : null;
+  const hit = rows.filter(([from, won]) => from <= qty && Number.isFinite(won)).at(-1) ?? rows[0];
+  return Number.isFinite(hit[1]) ? hit[1] : null;
+}
+
+/** 상품상세정보 API(4.6) 답을 읽는다. */
+export function readItem(d: any, market: Creds["market"]): MallItem {
+  const deli = (market === "supply" && d.deli?.supply) || d.deli?.dome || {}, pay = deli.pay ?? d.deli?.pay;
+  const stock = d.qty?.inventory == null ? null : Number(d.qty.inventory);
+  return {
+    selling: d.basis?.status === "판매중" && d.price?.[market] != null, stock,
+    price: (q) => tier(d.price?.[market], q),
+    ship: (q) => {
+      if (pay === "무료배송") return 0;
+      if (deli.type === "수량별비례") { const [per, won] = String(deli.tbl ?? "").split("|")[0].split("+").map(Number); return per > 0 && won > 0 ? Math.ceil(q / per) * won : 0; }
+      return (deli.type === "수량별차등" ? tier(deli.tbl, q) : Number(deli.fee)) || 0;
+    },
+  };
+}
+
 export const domeggook: MallAdapter<Creds> = {
   /** 로그인해서 30일짜리 세션을 받는다. 비밀번호는 여기서 쓰고 버린다. */
   async connect({ apiKey, id, pw, market, ip }) {
@@ -49,18 +72,28 @@ export const domeggook: MallAdapter<Creds> = {
     return { ...c, sId: d.sId, renew: Number(d.sIdRenewDate) || c.renew };
   },
 
-  // shortcut: 주문 전에 도매꾹 상품값이 올랐는지는 보지 않는다. 상품 조회 API 를 붙이면 max 로 막는다.
-  async order(c, l) {
+  item: async (c, code) => readItem(await call("GET", { ver: "4.6", mode: "getItemView", aid: c.apiKey, no: code }), c.market),
+
+  // shortcut: 옵션 추가금은 보지 않고 기본 상품값만 견준다. 실제 상품으로 옵션 값 모양을 확인하면 더한다.
+  async order(c, l, max) {
     if (!/^\d+$/.test(l.code)) throw new MallError("상품에 도매꾹 상품번호(숫자)를 넣어 주세요");
     if (l.option && !/^\d{2}(_\d{2})*$/.test(l.option)) throw new MallError("도매꾹 옵션코드는 01 이나 01_03 처럼 넣어 주세요");
     const r = l.recipient, [a1, a2] = splitAddress(r.address);
     if (!/^\d{5}$/.test(r.postCode)) throw new MallError("받는 분 우편번호 5자리가 필요해요");
     // 이름이 잘리면 배송이 틀어질 수 있는 주소만 막고, 나머지 글은 가이드의 최대 길이로 자른다.
     if (a1.length > 200 || a2.length > 200) throw new MallError("받는 분 주소가 너무 길어요");
+    const phone = mobile(r.phone);
+    // 여기까진 주문이 안 들어가서, 조회가 끊겨도 다시 넣을 수 있다.
+    const it = await this.item!(c, l.code).catch((e) => { throw new MallError((e as Error).message); });
+    if (!it.selling) throw new MallError("도매꾹에서 팔지 않는 상품이에요");
+    if (it.stock != null && it.stock < l.qty) throw new MallError(`도매꾹 재고가 ${it.stock}개뿐이에요`);
+    const each = it.price(l.qty);
+    if (each == null) throw new MallError("도매꾹에서 상품값을 확인하지 못했어요");
+    assertPrice("도매꾹", each * l.qty, it.ship(l.qty), max);
     const send = (who: "P" | "S") => call("POST", {
       ver: "4.3", mode: "setOrder", aid: c.apiKey, id: c.id, sId: c.sId, receipt: "0", notify: "false", market: c.market,
       [`item[${l.code}]`]: `${c.market}||${who}||${l.option || "00"}|${l.qty}||${cut(l.orderNo, 256)}||${cut(r.memo ?? "", 256)}`,
-      deliinfo: [cut(r.name, 20), "", r.postCode, cut(a1, 200), cut(a2, 200), mobile(r.phone), "", cut(l.shop, 16)].join("|"),
+      deliinfo: [cut(r.name, 20), "", r.postCode, cut(a1, 200), cut(a2, 200), phone, "", cut(l.shop, 16)].join("|"),
     });
     // 배송비 방식은 상품마다 정해져 있고 틀리면 주문 없이 오류만 온다. 선결제가 아니면 무료배송으로. 착불은 고객이 돈을 내게 되어 넣지 않는다.
     const d = await send("P").catch((e) => { if (/WHO_ERROR$/.test(e.dcode ?? "")) return send("S"); throw e; });

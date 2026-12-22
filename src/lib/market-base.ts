@@ -82,7 +82,12 @@ export type MarketOrderLine = {
   parentOrderSn: string; orderSn: string; goodsId: string | null; skuId: string | null;
   goodsName: string; spec: string; quantity: number; orderedAt: Date; shipBy: Date | null;
   recipient: Recipient; ref: Record<string, string | number | boolean>;
+  saleKrw?: number | null; feeKrw?: number | null; // 고객이 낸 상품 금액(전체 수량), 판매처 수수료. 모르면 비운다
 };
+/** 취소·반품·교환 요청. rejected 는 고객이 거둬들였거나 판매처가 철회한 것. */
+export type MarketClaim = { orderSn: string; kind: "cancel" | "return" | "exchange"; state: "open" | "done" | "rejected"; note: string };
+/** 발송지연 이유(네이버 커머스API 코드). */
+export const DELAY_REASONS = { PRODUCT_PREPARE: "상품 준비 중", CUSTOMER_REQUEST: "고객 요청", CUSTOM_BUILD: "주문 제작", RESERVED_DISPATCH: "예약 발송", OVERSEA_DELIVERY: "해외 배송", ETC: "기타" } as const;
 export type OpenOrder = { orderSn: string; parentOrderSn: string; ref: Record<string, any> };
 export type Shipment = OpenOrder & { goodsId: string | null; skuId: string | null; quantity: number; carrier: string; trackingNumber: string };
 

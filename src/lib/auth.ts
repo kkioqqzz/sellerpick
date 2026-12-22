@@ -7,11 +7,12 @@ import { grant } from "./credits";
 import { SIGNUP_BONUS_CREDITS, type PlanId } from "./plans";
 import { inviterByCode, linkInvite } from "./invites";
 import { linkMarketer, marketerReferral } from "./marketers";
+import { sendVerifyMail } from "./ops";
 
 const COOKIE = "sp_session";
 const SESSION_DAYS = 30;
 
-export type Seller = { id: string; email: string; name: string; plan: PlanId; plan_until: Date | null };
+export type Seller = { id: string; email: string; name: string; plan: PlanId; plan_until: Date | null; verified: boolean };
 
 export async function signUp(email: string, password: string, name: string, inviteCode = "", ref?: string): Promise<string> {
   // 코드 칸에는 마케터 추천 코드나 친구 초대 코드가 온다. 한 가입은 한쪽에만 잡힌다.
@@ -19,9 +20,11 @@ export async function signUp(email: string, password: string, name: string, invi
   const inviter = marketer ? null : await inviterByCode(inviteCode);
   const hash = await hashPassword(password);
   const [s] = await sql`
-    insert into sellers (email, password_hash, name) values (${email.toLowerCase()}, ${hash}, ${name})
+    insert into sellers (email, password_hash, name, terms_agreed_at, email_verified_at)
+    values (${email.toLowerCase()}, ${hash}, ${name}, now(), ${process.env.SMTP_URL ? null : new Date()}) -- 메일을 못 보내는 동안은 확인한 것으로 본다
     on conflict (email) do nothing returning id`;
   if (!s) throw new Error("이미 가입한 이메일이에요");
+  await sendVerifyMail(s.id).catch((e) => console.error("확인 메일 실패", e)); // 못 받았으면 앱에서 다시 보낸다
   // 탈퇴했다 다시 가입한 이메일은 가입 선물·초대 보상을 다시 받지 않는다.
   const [returning] = await sql`select 1 from deleted_accounts where email_hash = ${sha256(email.toLowerCase())}`;
   if (returning) return s.id;
@@ -42,6 +45,15 @@ export async function noteLoginFailure(email: string, ip: string) {
   await sql`insert into login_failures (email, ip) values (${email}, ${ip})`;
   await sql`delete from login_failures where at < now() - interval '1 day'`;
 }
+/** 같은 IP에서 하루 10번까지만 가입(무료 크레딧을 여러 번 받아 가는 것 막기). login_failures 표를 같이 쓴다. */
+export async function checkSignupLimit(ip: string) {
+  if (ip === "unknown") return;
+  const key = `signup:${ip}`;
+  const [r] = await sql`select count(*)::int as n from login_failures where ip = ${key} and at > now() - interval '1 day'`;
+  if (r.n >= 10) throw new Error("오늘은 이 인터넷에서 더 가입할 수 없어요. 내일 다시 해 주세요");
+  await noteLoginFailure("signup", key);
+}
+
 export const clearLoginFailures = (email: string) => sql`delete from login_failures where email = ${email}`;
 
 export async function logIn(email: string, password: string, ip = "unknown"): Promise<string | null> {
@@ -85,11 +97,16 @@ export async function currentSeller(): Promise<Seller | null> {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const [s] = await sql<Seller[]>`
-    select s.id, s.email, s.name, s.plan_until,
+    select s.id, s.email, s.name, s.plan_until, s.email_verified_at is not null as verified,
       case when s.plan_until < now() then 'free' else s.plan end as plan -- 기간이 지나면 정리 작업 전이라도 바로 무료
     from sessions x join sellers s on s.id = x.seller_id
     where x.token_hash = ${sha256(token)} and x.expires_at > now()`;
   return s ?? null;
+}
+
+/** 돈이 드는 AI 작업은 이메일을 확인한 셀러만. */
+export function assertVerified(s: Seller) {
+  if (!s.verified) throw new Error("가입한 이메일을 먼저 확인해 주세요. 메일함(스팸함도)에서 셀러픽 메일의 링크를 눌러 주세요");
 }
 
 export async function requireSeller(): Promise<Seller> {

@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { requireSeller } from "@/lib/auth";
 import { withSeller } from "@/lib/db";
-import { listOrders, marketName, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
+import { CLAIMS, listOrders, marketName, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import { PLATFORMS } from "@/lib/markets";
+import { DELAY_REASONS, kstDay } from "@/lib/market-base";
 import { listProducts } from "@/lib/products";
 import { trackingExports } from "@/lib/order-import";
 import {
-  cancelOrderAction, createTestOrderAction, importOrdersAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
+  cancelOrderAction, createTestOrderAction, delayOrderAction, dropClaimAction, finishClaimAction, openClaimAction, importOrdersAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
   trackingFileAction,
 } from "../../actions";
 import { CopyFields, CopySheet, DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
@@ -30,8 +31,50 @@ function Line({ o }: { o: OrderRow }) {
   return (
     <span className="t">
       <b>{o.goods_name}{o.is_test && <span className="sub small"> · 테스트</span>}</b>
-      <small title={`${o.recipient_masked} · ${when(o.ordered_at)}`}><Due o={o} />{marketName(o)} · {o.spec} × {o.quantity} · {o.recipient_masked.split(" · ")[0]} · {o.supplier_name ?? "공급사 미정"} · {when(o.ordered_at)}</small>
+      <small title={`${o.recipient_masked} · ${when(o.ordered_at)}`}><Due o={o} />{marketName(o)} · {o.spec && `${o.spec} `}{o.quantity}개 · {o.recipient_masked.split(" · ")[0]} · {o.supplier_name ?? "공급사 미정"} · {when(o.ordered_at)}</small>
     </span>
+  );
+}
+
+/** 못 보내는 주문의 발송 기한 미루기. */
+function Delay({ o }: { o: OrderRow }) {
+  const tomorrow = kstDay(new Date(Date.now() + 864e5));
+  return (
+    <details style={{ marginTop: 6 }}>
+      <summary className="sub small" style={{ cursor: "pointer" }}>{o.delay_reason ? "발송지연 다시 바꾸기" : "발송지연"}</summary>
+      <form action={delayOrderAction.bind(null, o.id)} style={{ marginTop: 8 }}>
+        <p className="sub small">{o.platform === "naver" ? "스마트스토어에 바로 발송지연으로 등록하고 고객에게 새 날짜가 안내돼요." : `${marketName(o)} 판매자 화면에서 먼저 발송지연을 처리한 뒤, 같은 날짜를 여기에 적어 주세요. 셀러픽이 대신 등록하지는 않아요.`}</p>
+        <div className="inline" style={{ marginTop: 8, flexWrap: "wrap" }}>
+          <input type="date" name="day" min={tomorrow} required aria-label="새 발송 날짜" style={{ flex: "1 1 140px" }} />
+          <select name="reason" aria-label="이유" style={{ flex: "1 1 120px" }}>{Object.entries(DELAY_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          <button className="btn sm">미루기</button>
+        </div>
+      </form>
+    </details>
+  );
+}
+
+/** 취소·반품·교환 요청 하나. 승인과 환불은 판매처에서 셀러가 한다. */
+function Claim({ o }: { o: OrderRow }) {
+  const kind = o.claim_kind!, sent = o.po_status === "sent" || o.status === "new";
+  return (
+    <div>
+      <div className="row"><Line o={o} /><span className="dot red">{CLAIMS[kind]} 요청</span></div>
+      <p className="sub small" style={{ marginTop: 6 }}>
+        {o.claim_note && `${o.claim_note}. `}
+        {sent ? (o.status === "new" ? "발주를 멈춰 뒀어요. " : "이미 공급처에 넘긴 발주면 보내지 말라고 먼저 알려 주세요. ") : ""}
+        {marketName(o)}에서 요청을 처리한 뒤 눌러 주세요.
+      </p>
+      <div className="actions" style={{ marginTop: 8 }}>
+        {sent && kind === "cancel" ? <form action={cancelOrderAction.bind(null, o.id)}><button className="btn sm primary">취소 승인했어요</button></form> : (
+          <form action={finishClaimAction.bind(null, o.id)} className="inline">
+            <input name="back" inputMode="numeric" placeholder="공급처에서 돌려받을 돈" aria-label="공급처에서 돌려받을 돈" style={{ minHeight: 36 }} />
+            <button className="btn sm primary">{kind === "exchange" ? "교환 끝냄" : "환불 끝냄"}</button>
+          </form>
+        )}
+        <form action={dropClaimAction.bind(null, o.id)}><button className="btn sm">{sent ? "거절하고 그대로 보내기" : "요청이 없어졌어요"}</button></form>
+      </div>
+    </div>
   );
 }
 
@@ -80,9 +123,10 @@ export default async function Orders({ searchParams }: { searchParams: Search })
     trackingExports(s.id),
   ]);
   const live = conns.length > 0;
+  const claims = orders.filter((o) => o.claim_at && !o.claim_done_at);
   const byDue = (a: OrderRow, b: OrderRow) => +new Date(a.ship_by) - +new Date(b.ship_by);
-  const fresh = orders.filter((o) => o.status === "new").sort(byDue);
-  const waiting = orders.filter((o) => o.po_status === "sent").sort(byDue);
+  const fresh = orders.filter((o) => o.status === "new" && !claims.includes(o)).sort(byDue);
+  const waiting = orders.filter((o) => o.po_status === "sent" && !claims.includes(o)).sort(byDue);
   const failed = orders.filter((o) => o.po_status === "push_failed");
   const shipped = orders.filter((o) => o.po_status === "shipped");
   const done = orders.filter((o) => o.po_status === "pushed").slice(0, 20);
@@ -102,9 +146,17 @@ export default async function Orders({ searchParams }: { searchParams: Search })
         testOrder: "테스트 주문을 만들었어요. 공급처별 발주서에 들어갔어요.", mailed: "발주서를 메일로 보냈어요.",
         filed: "송장 파일을 넣고 판매처에 등록했어요.", copied: "복사했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급처 화면에 환급 대기로 남아요.",
         imported: "주문을 넣었어요. 공급처가 정해진 상품은 바로 발주서로 들어가요.", importedSame: "이미 넣은 주문이에요. 새로 들어간 건 없어요.",
-        tracked: "송장을 넣었어요.", pushed: "판매처에 송장을 등록했어요.",
+        tracked: "송장을 넣었어요.", delayed: "발송 기한을 미뤘어요.", claimed: "요청을 접수했어요.", claimDone: "요청을 끝냈어요. 돌려받을 돈은 공급처 화면에 환급 대기로 남아요.",
+        claimDropped: "요청을 없앴어요.", pushed: "판매처에 송장을 등록했어요.",
       }} />
       {!live && <p className="hint" style={{ margin: "-8px 0 12px" }}>연결된 판매처가 없어 테스트 모드예요. 테스트 주문의 송장은 판매처로 보내지 않아요. <Link href="/settings">판매처 연결</Link></p>}
+
+      {claims.length > 0 && (
+        <div className="sec" id="claims">
+          <h2>취소·반품·교환 요청 <small>{claims.length}건</small></h2>
+          <div className="panel">{claims.map((o) => <Claim key={o.id} o={o} />)}</div>
+        </div>
+      )}
 
       {groups.length > 0 && (
         <div className="sec">
@@ -141,6 +193,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
                     <button className="btn sm">잇기</button>
                   </form>
                 )}
+                {!o.is_test && <Delay o={o} />}
               </div>
             ))}
           </div>
@@ -175,8 +228,9 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           <div className="panel">
             {failed.map((o) => (
               <div key={o.id}>
-                <div className="row"><Line o={o} /><span className="dot red">{o.push_error}</span>
+                <div className="row"><Line o={o} />
                   <form action={retryPushAction.bind(null, o.po_id!)}><button className="btn sm">다시 등록</button></form></div>
+                <p className="small" style={{ color: "var(--red)", marginTop: 4 }}>{o.push_error}</p>
                 <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.po_id!, "/orders")} carrier={o.carrier} tracking={o.tracking_number} /></div>
               </div>
             ))}
@@ -202,6 +256,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
                   </span>
                 </div>
                 {o.po_status === "sent" && <CopyFields orderId={o.id} />}
+                {o.po_status === "sent" && !o.is_test && <Delay o={o} />}
                 <details style={{ marginTop: 6 }}>
                   <summary className="sub small" style={{ cursor: "pointer" }}>송장 직접 넣기</summary>
                   <div style={{ marginTop: 8 }}><TrackingForm action={sellerTrackingAction.bind(null, o.po_id!, "/orders")} carrier={o.carrier} tracking={o.tracking_number} /></div>
@@ -217,7 +272,19 @@ export default async function Orders({ searchParams }: { searchParams: Search })
           <h2>판매처 송장 등록 완료</h2>
           <div className="panel">
             {done.map((o) => (
-              <div key={o.id} className="row"><Line o={o} /><span className="v"><span className="dot green">{o.carrier}</span><small>{fmtTracking(o.tracking_number ?? "")}</small></span></div>
+              <div key={o.id}>
+                <div className="row"><Line o={o} /><span className="v"><span className="dot green">{o.claim_done_at ? `${CLAIMS[o.claim_kind!]} 끝남` : o.carrier}</span><small>{fmtTracking(o.tracking_number ?? "")}</small></span></div>
+                {!o.claim_at && (
+                  <details style={{ marginTop: 6 }}>
+                    <summary className="sub small" style={{ cursor: "pointer" }}>반품·교환 접수</summary>
+                    <form action={openClaimAction.bind(null, o.id)} className="inline" style={{ marginTop: 8 }}>
+                      <select name="kind" aria-label="종류" style={{ flex: "0 0 88px" }}><option value="return">반품</option><option value="exchange">교환</option></select>
+                      <input name="note" maxLength={200} placeholder="이유 (예: 단순 변심)" aria-label="이유" />
+                      <button className="btn sm">접수</button>
+                    </form>
+                  </details>
+                )}
+              </div>
             ))}
           </div>
         </div>

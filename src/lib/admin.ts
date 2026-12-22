@@ -19,7 +19,7 @@ export async function adminGrantCredits(sellerId: string, amount: number, reason
 
 /**
  * 입금 확인 후 요금제를 months 달 켠다. 같은 요금제를 또 넣으면 남은 기간 뒤로 이어 붙이고,
- * 다른 요금제로 바꾸면 오늘부터 센다. 무료로 바꾸면 기간이 없다.
+ * 다른 유료 요금제로 바꾸면 남은 기간을 가격 비율로 바꿔 얹는다(스탠다드 20일 → 프로 약 10일). 무료로 바꾸면 기간이 없다.
  */
 export async function adminSetPlan(sellerId: string, plan: string, months = 1) {
   if (!(plan in PLANS)) throw new Error("없는 요금제예요");
@@ -27,7 +27,8 @@ export async function adminSetPlan(sellerId: string, plan: string, months = 1) {
   await sql`
     update sellers set
       plan_until = case when ${plan} = 'free' then null
-        else (case when plan = ${plan} and plan_until > now() then plan_until else now() end) + make_interval(months => ${months}) end,
+        else now() + (case when plan_until > now() then (plan_until - now()) * (case plan when 'standard' then ${PLANS.standard.priceKrw}::float8 when 'pro' then ${PLANS.pro.priceKrw}::float8 else 0 end
+          / ${PLANS[plan as PlanId].priceKrw || 1}::float8) else interval '0' end) + make_interval(months => ${months}) end,
       plan = ${plan}
     where id = ${sellerId}`;
   if (plan !== "free") await rewardInviter(sellerId, "paid");

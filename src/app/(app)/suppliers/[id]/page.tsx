@@ -5,7 +5,7 @@ import { MALLS } from "@/lib/mall-base";
 import { listClaims, listPayouts, openPurchaseOrders } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import {
-  addDepositAction, connectMallAction, mailSheetAction, mallOrderAction, markPaidAction, placeMallAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction,
+  addDepositAction, connectMallAction, mailSheetAction, mallOrderAction, markPaidAction, placeMallAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction, shipFeeAction,
   sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction,
 } from "../../../actions";
 import { DEFAULT_TEMPLATE, FIELDS, FORMATS } from "@/lib/order-sheet";
@@ -44,7 +44,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         paid: "지급 완료로 표시했어요.", tracked: "송장을 넣었어요.", trusted: "바꿨어요.", deposited: "예치금을 기록했어요.",
         resolved: "환급을 정리했어요.", template: "발주서 양식을 바꿨어요. 다음 발주서부터 이 칸대로 나가요.", mailed: "발주서를 메일로 보냈어요.",
         filed: "송장 파일을 넣고 판매처에 등록했어요.", mailSaved: "발주 메일을 저장했어요.", copied: "복사했어요.",
-        mallOn: "도매몰에 연결했어요.", mallOff: "도매몰 연결을 끊었어요.", mallPlaced: "도매몰에 주문을 넣었어요. 송장이 나오면 자동으로 가져와요.", mallSaved: "저장했어요.",
+        mallOn: "도매몰에 연결했어요.", mallOff: "도매몰 연결을 끊었어요.", mallPlaced: "도매몰에 주문을 넣었어요. 송장이 나오면 자동으로 가져와요.", mallSaved: "저장했어요.", shipSaved: "배송비를 저장했어요. 다음 발주부터 붙어요.",
       }} />
 
       {sup.connect_type === "api" && (
@@ -206,6 +206,15 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             </div>
           </form>
         </details>
+      </div>
+
+      <div className="sec">
+        <h2>배송비</h2>
+        <form action={shipFeeAction.bind(null, sup.id)} className="inline">
+          <input name="won" inputMode="numeric" defaultValue={sup.ship_fee_krw || ""} placeholder="공급가와 따로 내는 배송비 (원)" aria-label="공급처 배송비" />
+          <button className="btn">저장</button>
+        </form>
+        <p className="hint">고객 한 명이 같은 주문에서 여러 개를 사면 한 번만 붙어요(합포장). 지급할 돈과 정산에 더해져요.</p>
       </div>
 
       <div className="sec">

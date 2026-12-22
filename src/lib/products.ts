@@ -12,7 +12,7 @@ import { rewardInviter } from "./invites";
 
 export type Product = {
   id: string; supplier_id: string | null; supplier_code: string; title: string; source_url: string | null; price_krw: number | null; cost_krw: number | null;
-  stock: number; images: string[]; source_text: string; pitch: string; detail: Detail | null; revisions: number;
+  stock: number; images: string[]; source_text: string; pitch: string; detail: Detail | null; revisions: number; mall_alert: string | null;
   status: "draft" | "generated" | "uploading" | "uploaded" | "upload_failed";
   temu_goods_id: string | null; temu_error: string | null; created_at: Date; updated_at: Date;
 };
@@ -54,11 +54,18 @@ export async function createManual(sellerId: string, f: ProductFields): Promise<
 }
 
 export async function updateProduct(sellerId: string, id: string, f: ProductFields, detail?: Detail | null) {
-  await withSeller(sellerId, (tx) => tx`
+  await withSeller(sellerId, async (tx) => {
+    const r = await tx`
     update products set title = ${f.title}, price_krw = ${f.priceKrw}, cost_krw = ${f.costKrw}, stock = ${f.stock},
       images = ${tx.json(f.images)}, source_text = ${f.sourceText}, pitch = ${f.pitch ?? ""}, supplier_id = ${ownSupplier(tx, f.supplierId)},
-      supplier_code = coalesce(${f.supplierCode ?? null}, supplier_code), detail = coalesce(${detail ? tx.json(detail) : null}::jsonb, detail), updated_at = now()
-    where id = ${id} and status <> 'uploading'`);
+      supplier_code = coalesce(${f.supplierCode ?? null}, supplier_code), detail = coalesce(${detail ? tx.json(detail) : null}::jsonb, detail), updated_at = now(),
+      mall_alert = null, mall_checked_at = null -- 고쳤으니 도매몰 값을 다시 견준다
+    where id = ${id} and status <> 'uploading'`;
+    // 아직 공급처로 안 나간 발주도 새 공급가로 맞춘다.
+    if (r.count) await tx`
+      update purchase_orders po set cost_krw = ${f.costKrw ?? 0} * o.quantity + po.ship_krw from orders o
+      where o.id = po.order_id and o.product_id = ${id} and po.status = 'sent' and po.sheet_sent_at is null and po.payout_id is null`;
+  });
 }
 
 export const savePitch = (sellerId: string, id: string, pitch: string) =>

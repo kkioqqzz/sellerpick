@@ -296,6 +296,7 @@ describe("시간 맞춘 자동 발주", () => {
   it("믿고 맡긴 공급처에만 새 발주를 한 번 보내고, 메일이 실패하면 다시 보낸다", async () => {
     vi.stubEnv("SMTP_URL", "smtp://x");
     const { s, sup, pid } = await seller("mm-sched@test.kr", "pro", { connectType: "email", email: "a@test.kr" });
+    mails.length = 0; // 가입 확인 메일은 빼고 센다
     await setSupplierMail(s, sup, "a@test.kr; b@test.kr", null);
     await saveAutomation(s, "pro", { auto_order: true, auto_pay: false, pay_per_order_limit_krw: 0, pay_daily_limit_krw: 0, order_times: ["14:30"] });
     await sql`update suppliers set trusted = true, last_scheduled_at = null where id = ${sup}`;

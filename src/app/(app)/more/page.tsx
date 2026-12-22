@@ -10,6 +10,7 @@ import { logOutAction } from "../../actions";
 import { Top } from "@/components/ui";
 import { I } from "@/components/icons";
 import { CoachAgain } from "@/components/coach";
+import { LegalFooter } from "@/components/legal";
 
 function Row({ href, title, sub, right }: { href: string; title: string; sub?: string; right?: ReactNode }) {
   return (
@@ -38,6 +39,8 @@ export default async function More() {
 
       <div className="panel sec">
         <Row href="/credits" title="크레딧" sub={`${credits} 남음`} />
+        <Row href="/settlement" title="정산" sub="판매처별로 남은 돈" />
+        <Row href="/margin" title="마진 계산기" />
         <Row href="/invite" title="친구 초대" sub={`친구가 유료로 시작하면 ${INVITE.paid} 크레딧`} />
         <Row href="/suppliers" title="공급사" sub={`${suppliers.length}곳`}
           right={claims > 0 ? <span className="dot red">환급 대기 {claims}곳</span> : undefined} />
@@ -49,7 +52,7 @@ export default async function More() {
         <Row href="/settings" title="판매처 연결" sub="테무·쿠팡·스마트스토어·토스쇼핑 외"
           right={conn.n ? <span className="dot green">{conn.n}곳 연결됨</span> : <span className="dot red">테스트 모드</span>} />
         <Row href="/cs/setup" title="AI 상담 정보" />
-        {isAdmin(s.email) && <Row href="/admin" title="운영" sub="크레딧·요금제·마케터 정산" />}
+        {isAdmin(s.email) && <Row href="/admin" title="운영" sub="입금 확인·크레딧·요금제·마케터 정산" />}
       </div>
 
       <div className="panel sec"><CoachAgain /></div>
@@ -57,6 +60,7 @@ export default async function More() {
       <form action={logOutAction} className="sec">
         <button className="btn link">로그아웃</button>
       </form>
+      <LegalFooter />
     </>
   );
 }

@@ -1,12 +1,30 @@
 import crypto from "node:crypto";
 import { sql } from "./db";
-import { hashPassword, sha256, verifyPassword } from "./crypto";
+import { decrypt, encrypt, hashPassword, sha256, verifyPassword } from "./crypto";
 import { sendMail } from "./mailer";
 
 // 운영에 필요한 것들: 비밀번호 재설정, 탈퇴, 매일 정리(요금제 기간·세션·고객 정보 보관 기간).
 
 export const PII_KEEP_DAYS = 90; // 끝난 주문의 받는 분 정보 보관 기간(반품·교환 문의 대비)
 export const CS_KEEP_DAYS = 365; // 끝난 상담 대화 보관 기간
+
+/** 가입한 이메일이 맞는지 확인하는 메일. 이미 확인했으면 보내지 않는다. 링크에는 암호화한 셀러 id 와 이메일만 들어간다. */
+export async function sendVerifyMail(sellerId: string) {
+  const [s] = await sql`select email from sellers where id = ${sellerId} and email_verified_at is null`;
+  if (!s) return;
+  const token = encodeURIComponent(encrypt(JSON.stringify({ verify: sellerId, email: s.email })));
+  await sendMail({
+    to: s.email, subject: "[셀러픽] 이메일을 확인해 주세요",
+    text: `아래 링크를 누르면 확인이 끝나고 상세페이지를 만들 수 있어요.\n${process.env.APP_URL ?? "http://localhost:3000"}/verify?token=${token}\n\n직접 가입하지 않았다면 이 메일은 무시해 주세요.`,
+  });
+}
+export async function verifyEmail(token: string): Promise<boolean> {
+  try {
+    const { verify, email } = JSON.parse(decrypt(token));
+    const r = await sql`update sellers set email_verified_at = coalesce(email_verified_at, now()) where id = ${verify} and email = ${email}`;
+    return r.count > 0;
+  } catch { return false; }
+}
 
 /** 재설정 메일을 보낸다. 가입 안 된 이메일이어도 같은 답을 해서 가입 여부를 알려 주지 않는다. */
 export async function requestPasswordReset(email: string) {
@@ -34,7 +52,7 @@ export async function resetPassword(token: string, password: string): Promise<st
   return sql.begin(async (tx) => {
     const [r] = await tx`delete from password_resets where token_hash = ${sha256(token)} returning seller_id, expires_at`;
     if (!r || r.expires_at < new Date()) throw new Error("링크가 만료됐어요. 다시 요청해 주세요");
-    await tx`update sellers set password_hash = ${hash} where id = ${r.seller_id}`;
+    await tx`update sellers set password_hash = ${hash}, email_verified_at = coalesce(email_verified_at, now()) where id = ${r.seller_id}`;
     await tx`delete from sessions where seller_id = ${r.seller_id}`;
     await tx`delete from login_failures where email = (select email from sellers where id = ${r.seller_id})`;
     return r.seller_id as string;

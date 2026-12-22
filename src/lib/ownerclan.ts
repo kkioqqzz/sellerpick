@@ -1,4 +1,4 @@
-import { MallError, mallFetch, type MallAdapter } from "./mall-base";
+import { MallError, assertPrice, mallFetch, type MallAdapter } from "./mall-base";
 
 // 오너클랜 공식 판매사 API(GraphQL, 판매사 매뉴얼 0.11). 결제는 오너클랜 적립금에서 빠진다.
 // 토큰을 새로 받을 때마다 아이디·비밀번호를 요구해서 암호화해 저장한다. 실제 계정으로는 아직 확인 전이다.
@@ -53,9 +53,7 @@ export const ownerclan: MallAdapter<Creds> = {
       sim = (await gql(c, `mutation($input: OrderInput!) { simulateCreateOrder(input: $input) { itemAmounts { amount itemKey } shippingAmount extraShippingFeeExists } }`, { input })).simulateCreateOrder;
     } catch (e) { throw new MallError((e as Error).message); } // 여기까진 주문이 안 들어갔다
     if (!Array.isArray(sim) || sim.length !== 1) throw new MallError("오너클랜이 예상 금액을 주지 않았어요");
-    const goods = sim[0].itemAmounts.reduce((s, x) => s + x.amount, 0), total = goods + sim[0].shippingAmount;
-    if (max && goods > max.goods) throw new MallError(`오너클랜 상품값이 ${goods.toLocaleString()}원으로 저장한 공급가보다 비싸요`);
-    if (max && total > max.total) throw new MallError(`배송비까지 ${total.toLocaleString()}원이라 건별 한도를 넘었어요`);
+    assertPrice("오너클랜", sim[0].itemAmounts.reduce((s, x) => s + x.amount, 0), sim[0].shippingAmount, max);
     const d = await gql(c, `mutation($input: OrderInput!, $sim: [CreateOrderSimulationResultInput!]!) { createOrder(input: $input, simulationResult: $sim) { key } }`, { input, sim });
     const o = Array.isArray(d.createOrder) ? d.createOrder[0] : d.createOrder;
     if (!o?.key) throw new MallError("오너클랜이 주문번호를 주지 않았어요", true);

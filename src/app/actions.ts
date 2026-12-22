@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
-import { endSession, logIn, requireAdmin, requireSeller, signUp, startSession } from "@/lib/auth";
+import { assertVerified, checkSignupLimit, endSession, logIn, requireAdmin, requireSeller, signUp, startSession } from "@/lib/auth";
 import { hasFeature } from "@/lib/plans";
 import { adminGrantCredits, adminSetPlan } from "@/lib/admin";
 import { addDeposit, saveAutomation, setTrusted } from "@/lib/automation";
@@ -17,7 +17,9 @@ import { cleanTimes } from "@/lib/schedule";
 import { importOrders } from "@/lib/order-import";
 import { connectMall, disconnectMall, placeMallOrders, releaseMallOrder, setMallOption, setMallOrderNo } from "@/lib/wholesale";
 import type { Mall } from "@/lib/mall-base";
-import { deleteAccount, requestPasswordReset, resetPassword } from "@/lib/ops";
+import { deleteAccount, requestPasswordReset, resetPassword, sendVerifyMail } from "@/lib/ops";
+import { cancelRequest, confirmRequest, rejectRequest, requestBilling } from "@/lib/billing";
+import { saveFee } from "@/lib/settlement";
 import { attempt, int, str, userMessage } from "@/lib/form";
 import { REF_COOKIE } from "@/lib/marketers";
 import { withPayment } from "@/lib/payouts";
@@ -27,9 +29,9 @@ import { MAX_PHOTOS, isPhotoPath } from "@/lib/photos";
 import { BLOCKS, FONTS, PALETTES, arrange, orderOf, setTextAt, type BlockId } from "@/lib/detail-design";
 import { FIELDS, FORMATS, type Field, type SheetFormat } from "@/lib/order-sheet";
 import { PasswordNeeded } from "@/lib/office-crypto";
-import { CONNECT_TYPES, createSupplier, rotateLink, setSupplierMail, supplierByToken, type ConnectType } from "@/lib/suppliers";
+import { CONNECT_TYPES, createSupplier, rotateLink, setShipFee, setSupplierMail, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  applyTrackingFile, cancelOrder, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  applyTrackingFile, cancelOrder, delayOrder, dropClaim, finishClaim, openClaim, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
   setSheetTemplate, submitTracking, syncOrders, templateFromFile,
 } from "@/lib/orders";
 import {
@@ -39,6 +41,8 @@ import {
 
 const lines = (f: FormData, k: string) => str(f, k).split("\n").map((s) => s.trim()).filter(Boolean);
 
+const clientIp = async () => (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+
 export async function signUpAction(f: FormData) {
   const code = str(f, "invite");
   await attempt(code ? `/signup?code=${encodeURIComponent(code)}` : "/signup", async () => {
@@ -46,6 +50,8 @@ export async function signUpAction(f: FormData) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("이메일을 확인해 주세요");
     if (pw.length < 8) throw new Error("비밀번호는 8자 이상이에요");
     if (!name) throw new Error("상호나 이름을 적어 주세요");
+    if (f.get("agreeTerms") !== "on" || f.get("agreePrivacy") !== "on") throw new Error("이용약관과 개인정보 수집에 동의해 주세요");
+    await checkSignupLimit(await clientIp());
     const jar = await cookies();
     await startSession(await signUp(email, pw, name, str(f, "invite"), jar.get(REF_COOKIE)?.value));
     jar.delete(REF_COOKIE);
@@ -56,11 +62,20 @@ export async function signUpAction(f: FormData) {
 export async function logInAction(f: FormData) {
   await attempt("/login", async () => {
     // shortcut: x-forwarded-for 는 앞단 프록시가 덮어쓴다고 가정함. 프록시 없이 직접 열면 IP 제한은 우회될 수 있음(이메일 제한은 그대로).
-    const ip = (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+    const ip = await clientIp();
     const id = await logIn(str(f, "email"), str(f, "password"), ip);
     if (!id) throw new Error("이메일이나 비밀번호가 맞지 않아요");
     await startSession(id);
     return "/";
+  });
+}
+
+export async function resendVerifyAction() {
+  const s = await requireSeller();
+  await attempt("/", async () => {
+    await checkSignupLimit(`mail:${s.id}`); // 메일 폭탄 막기: 하루 10번
+    await sendVerifyMail(s.id);
+    return "/?verifySent=1";
   });
 }
 
@@ -121,6 +136,7 @@ export async function createManualAction(f: FormData) {
 export async function createFromPhotosAction(f: FormData) {
   const s = await requireSeller();
   await attempt("/products/new", async () => {
+    assertVerified(s);
     const files = f.getAll("photos").filter((x): x is File => x instanceof File && x.size > 0);
     if (!files.length) throw new Error("사진을 한 장 이상 올려 주세요");
     if (files.length > MAX_PHOTOS) throw new Error(`사진은 ${MAX_PHOTOS}장까지 올릴 수 있어요`);
@@ -146,6 +162,7 @@ export async function createFromPhotosAction(f: FormData) {
 export async function shotsAction(id: string) {
   const s = await requireSeller();
   await attempt(`/products/${id}`, async () => {
+    assertVerified(s);
     const r = await makeShots(s.id, s.plan, id);
     revalidatePath("/", "layout");
     return `/products/${id}?shots=${r.made}${r.failed ? `&shotsFailed=${r.failed}` : ""}`;
@@ -175,6 +192,7 @@ export async function saveProductAction(id: string, f: FormData) {
 export async function generateAction(id: string, f?: FormData) {
   const s = await requireSeller();
   await attempt(`/products/${id}`, async () => {
+    assertVerified(s);
     if (f?.has("pitch")) await savePitch(s.id, id, str(f, "pitch").slice(0, 200));
     await generateDetail(s.id, s.plan, id);
     revalidatePath("/", "layout");
@@ -185,6 +203,7 @@ export async function generateAction(id: string, f?: FormData) {
 export async function reviseAction(id: string, f: FormData) {
   const s = await requireSeller();
   await attempt(`/products/${id}`, async () => {
+    assertVerified(s);
     const ask = str(f, "instruction").slice(0, 500);
     if (!ask) throw new Error("어떻게 고칠지 한 줄 적어 주세요");
     await reviseDetail(s.id, id, ask);
@@ -230,6 +249,7 @@ export async function conceptAction(id: string, i: number) {
 export async function referenceAction(id: string, f: FormData) {
   const s = await requireSeller();
   await attempt(`/products/${id}`, async () => {
+    assertVerified(s);
     const file = f.get("reference");
     if (!(file instanceof File) || !file.size) throw new Error("레퍼런스 사진을 한 장 골라 주세요");
     await referenceDetail(s.id, id, Buffer.from(await file.arrayBuffer()));
@@ -413,6 +433,63 @@ export async function linkProductAction(orderId: string, f: FormData) {
   });
 }
 
+export async function delayOrderAction(orderId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await delayOrder(s.id, orderId, str(f, "day"), str(f, "reason")); return "/orders?delayed=1"; });
+}
+
+export async function openClaimAction(orderId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await openClaim(s.id, orderId, str(f, "kind"), str(f, "note")); return "/orders?claimed=1#claims"; });
+}
+
+export async function finishClaimAction(orderId: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => { await finishClaim(s.id, orderId, int(f, "back") ?? 0); return "/orders?claimDone=1"; });
+}
+
+export async function dropClaimAction(orderId: string) {
+  const s = await requireSeller();
+  await attempt("/orders", async () => {
+    await dropClaim(s.id, orderId);
+    await runAutoOrder(s.id, s.plan); // 멈춰 둔 새 주문이면 바로 발주서로
+    return "/orders?claimDropped=1";
+  });
+}
+
+export async function saveFeeAction(market: string, month: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt("/settlement", async () => { await saveFee(s.id, market, Number(str(f, "pct"))); return `/settlement?month=${encodeURIComponent(month)}&feeSaved=1`; });
+}
+
+export async function shipFeeAction(id: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(`/suppliers/${id}`, async () => { await setShipFee(s.id, id, int(f, "won") ?? 0); return `/suppliers/${id}?shipSaved=1`; });
+}
+
+// ── 요금제·크레딧 신청 ──
+
+export async function planRequestAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/settings#plans", async () => {
+    await requestBilling(s.id, { kind: "plan", plan: str(f, "plan"), months: int(f, "months") ?? 0 }, str(f, "depositor"));
+    return "/settings?asked=1#billing";
+  });
+}
+
+export async function creditRequestAction(f: FormData) {
+  const s = await requireSeller();
+  await attempt("/credits", async () => {
+    await requestBilling(s.id, { kind: "credit", credits: int(f, "credits") ?? 0 }, str(f, "depositor"));
+    return "/credits?asked=1";
+  });
+}
+
+export async function cancelBillingAction(back: string) {
+  const s = await requireSeller();
+  await attempt(back, async () => { await cancelRequest(s.id); return back; });
+}
+
 export async function markManualAction(orderId: string) {
   const s = await requireSeller();
   await attempt("/orders", async () => { await markManual(s.id, orderId); return "/orders"; });
@@ -563,6 +640,11 @@ export async function resolveClaimAction(supplierId: string, claimId: string, mo
 
 // ── 운영자 ──
 
+export async function adminBillingAction(id: string, ok: boolean) {
+  await requireAdmin();
+  await attempt("/admin", async () => { await (ok ? confirmRequest(id) : rejectRequest(id)); return `/admin?${ok ? "confirmed" : "rejected"}=1`; });
+}
+
 export async function adminCreditsAction(sellerId: string, f: FormData) {
   await requireAdmin();
   await attempt("/admin", async () => {
@@ -593,6 +675,7 @@ export async function saveCsAction(f: FormData) {
 export async function toggleCsAction(f: FormData) {
   const s = await requireSeller();
   await attempt("/cs", async () => {
+    if (f.get("enabled") === "on") assertVerified(s);
     await saveCsSettings(s.id, { ...(await getCsSettings(s.id)), enabled: f.get("enabled") === "on" });
     return "/cs";
   });

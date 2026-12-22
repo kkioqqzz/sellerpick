@@ -4,18 +4,18 @@ vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, s
 const { sql, withSeller } = await import("@/lib/db");
 const { signUp } = await import("@/lib/auth");
 const { decrypt } = await import("@/lib/crypto");
-const { createManual } = await import("@/lib/products");
+const { createManual, updateProduct } = await import("@/lib/products");
 const { createSupplier, getSupplier } = await import("@/lib/suppliers");
 const { approveOrders, cancelOrder, insertOrder, listClaims, listOrders, openPurchaseOrders, purchaseSheet } = await import("@/lib/orders");
-const { connectMall, placeMallOrders, releaseMallOrder, setMallOption, setMallOrderNo, syncMalls } = await import("@/lib/wholesale");
-const { mobile, splitAddress } = await import("@/lib/domeggook");
+const { checkMallItems, connectMall, placeMallOrders, releaseMallOrder, setMallOption, setMallOrderNo, syncMalls } = await import("@/lib/wholesale");
+const { mobile, readItem, splitAddress, tier } = await import("@/lib/domeggook");
 
 afterAll(() => sql.end());
 afterEach(() => vi.unstubAllGlobals());
 const conn = { apiKey: "K", id: "buyer", pw: "right", market: "supply", ip: "1.1.1.1" };
 
 /** 도매꾹 흉내. order 로 주문 응답을, views 로 주문 상세를 바꾼다. */
-function dome(o: { order?: (q: URLSearchParams) => any; views?: Record<string, any>; alive?: () => boolean } = {}) {
+function dome(o: { order?: (q: URLSearchParams) => any; views?: Record<string, any>; item?: any; alive?: () => boolean } = {}) {
   const calls: URLSearchParams[] = [];
   let no = 5000 + Math.floor(Math.random() * 1e6);
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -24,6 +24,7 @@ function dome(o: { order?: (q: URLSearchParams) => any; views?: Record<string, a
     const mode = q.get("mode");
     const out = mode === "setLogin" ? (q.get("pw") === "right" ? { domeggook: { sId: "S1", id: "buyer", sIdRenewDate: 1 } } : { errors: { code: 10, dcode: "INCORRECT_LOGIN", dmessage: "로그인 실패" } })
       : mode === "setLoginChk" ? { domeggook: o.alive?.() === false ? {} : { sId: "S2", sIdRenewDate: 2 } }
+      : mode === "getItemView" ? { domeggook: o.item ?? { basis: { status: "판매중" }, price: { supply: "1+5000|20+4500", dome: 4000 }, qty: { inventory: "10" }, deli: { pay: "선결제", supply: { type: "고정배송비", fee: 3000 } } } }
       : mode === "setOrder" ? (o.order?.(q) ?? { domeggook: { result: "SUCCESS", order: { orderNo: ++no } } })
       : { domeggook: { items: o.views?.[q.get("no")!] } };
     return new Response(JSON.stringify(out));
@@ -167,4 +168,41 @@ it("주소와 휴대전화를 도매꾹 모양으로 바꾼다", () => {
   expect(splitAddress("어딘가 모르는 주소")).toEqual(["어딘가 모르는 주소", "-"]);
   expect(mobile("0502-1234-5678")).toBe("0502-1234-5678");
   expect(() => mobile("02-123-4567")).toThrow("휴대전화");
+});
+
+it("도매꾹: 팔지 않거나 값이 오른 상품은 직접 눌러도 사지 않고, 상품 화면에 알린다", async () => {
+  const item: any = { basis: { status: "판매중" }, price: { supply: 5500 }, qty: { inventory: 3 }, deli: { pay: "무료배송" } };
+  const m = dome({ item });
+  const { s, sup, po } = await setup("w9@test.kr", [""]);
+  await connectMall(s, sup, "domeggook", conn);
+  expect((await placeMallOrders(s, sup)).problems[0]).toContain("11,000원으로 저장한 공급가보다 비싸요");
+  const alert = async () => {
+    await sql`update products set mall_checked_at = null where seller_id = ${s}`;
+    await checkMallItems(s, sup);
+    return (await sql`select mall_alert from products where seller_id = ${s}`)[0].mall_alert;
+  };
+  expect(await alert()).toContain("5,000원에서 5,500원으로");
+  item.qty.inventory = 0;
+  expect(await alert()).toContain("품절");
+  item.basis.status = "판매종료";
+  expect((await placeMallOrders(s, sup)).problems[0]).toContain("팔지 않는");
+  expect(m.orders()).toHaveLength(0);
+
+  // 공급가를 고치면 기다리던 발주도 새 값으로 맞춰져 바로 나간다
+  Object.assign(item, { basis: { status: "판매중" }, qty: { inventory: 3 } });
+  const [p] = await sql`select id from products where seller_id = ${s}`;
+  await updateProduct(s, p.id, { title: "컵", priceKrw: 9000, costKrw: 5500, stock: 5, images: [], sourceText: "", supplierId: sup });
+  expect((await po("F0")).cost_krw).toBe(11000);
+  expect((await placeMallOrders(s, sup)).placed).toBe(1);
+  expect(await alert()).toBeNull();
+});
+
+it("도매꾹 상품값과 배송비 표를 읽는다", () => {
+  expect([1, 19, 20, 60].map((q) => tier("1+3800|20+3500|50+3300", q))).toEqual([3800, 3800, 3500, 3300]);
+  expect(tier(3800, 5)).toBe(3800);
+  expect(tier(undefined, 1)).toBeNull();
+  const deli = (d: any) => readItem({ basis: { status: "판매중" }, price: { dome: 1 }, deli: { dome: d } }, "dome").ship(60);
+  expect(deli({ type: "고정배송비", fee: 2500 })).toBe(2500);
+  expect(deli({ type: "수량별차등", tbl: "1+2500|20+2350" })).toBe(2350);
+  expect(deli({ type: "수량별비례", tbl: "50+2500|100+2000" })).toBe(5000);
 });

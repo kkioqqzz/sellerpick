@@ -4,8 +4,10 @@ import { withSeller } from "@/lib/db";
 import { discounted, firstDiscount } from "@/lib/payouts";
 import { PLANS, type PlanId } from "@/lib/plans";
 import { FORMS, PLATFORMS, appReady, type KeyPlatform } from "@/lib/market-base";
-import { deleteAccountAction, saveMarketAction, saveTemuAction } from "../../actions";
+import { deleteAccountAction, planRequestAction, saveMarketAction, saveTemuAction } from "../../actions";
 import { Flash, Top, won, type Search } from "@/components/ui";
+import { PendingBilling } from "@/components/billing";
+import { PLAN_MONTHS } from "@/lib/billing";
 import { Toggle } from "@/components/app-frame";
 
 const FEATURE_NAMES = { detailPage: "상세페이지 자동 생성", orderSync: "판매처 주문 수집", approvalOrder: "공급처별 발주서", autoOrder: "시간 맞춘 자동 발주", autoPay: "공급사 자동 지급" };
@@ -19,7 +21,8 @@ export default async function Settings({ searchParams }: { searchParams: Search 
   return (
     <>
       <Top title="판매처 연결·요금제" back="/more" />
-      <Flash searchParams={searchParams} ok={{ saved: "저장했어요." }} />
+      <Flash searchParams={searchParams} ok={{ saved: "저장했어요.", asked: "신청했어요. 아래 계좌로 보내 주시면 확인하고 켜 드려요." }} />
+      <PendingBilling sellerId={s.id} back="/settings" />
 
       <form className="card" action={saveTemuAction}>
         <h2>테무 연결</h2>
@@ -61,8 +64,18 @@ export default async function Settings({ searchParams }: { searchParams: Search 
         </table>
         <p className="sub small" style={{ marginTop: 8 }}>
           {s.plan_until && `지금 요금제는 ${new Date(s.plan_until).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}까지예요. 그 뒤엔 무료로 바뀌고 자동 발주·지급도 멈춰요. `}
-          요금제 변경과 크레딧 충전은 계좌이체 확인 후 운영자가 바로 반영해 드려요.
         </p>
+        <form action={planRequestAction}>
+          <div className="picks">
+            {(["standard", "pro"] as const).map((id) => <label key={id}><input type="radio" name="plan" value={id} defaultChecked={id === (s.plan === "pro" ? "pro" : "standard")} required /><span><b>{PLANS[id].name}</b><small>월 {won(PLANS[id].priceKrw)}</small></span></label>)}
+          </div>
+          <div className="grid2">
+            <div><label htmlFor="months">기간</label><select id="months" name="months" defaultValue={1}>{PLAN_MONTHS.map((m) => <option key={m} value={m}>{m}개월</option>)}</select></div>
+            <div><label htmlFor="depositor">입금자 이름</label><input id="depositor" name="depositor" autoComplete="name" maxLength={30} required /></div>
+          </div>
+          <button className="btn primary block" style={{ marginTop: 16 }} disabled={!process.env.BANK_ACCOUNT}>{process.env.BANK_ACCOUNT ? "계좌이체로 신청" : "입금 계좌 준비 중"}</button>
+          <p className="hint">부가세가 들어 있는 금액이고 자동으로 연장되지 않아요. 쓰던 요금제가 남아 있으면 남은 날만큼 새 요금제 기간에 더해 드려요. <a href="/refund">환불 규정</a></p>
+        </form>
       </div>
 
       <details className="card" id="delete">

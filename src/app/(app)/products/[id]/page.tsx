@@ -45,6 +45,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         uploadedTest: "테스트 모드로 올렸어요(실제 테무에는 안 올라감). 설정에서 테무를 연결하면 실제로 올라가요.",
       }} />
       {p.temu_error && p.status === "upload_failed" && <div className="alert">업로드 실패: {p.temu_error}</div>}
+      {p.mall_alert && <div className="alert">{p.mall_alert}</div>}
       <p style={{ marginBottom: 12 }}>
         <StatusDot status={p.status} />
         {p.temu_goods_id && <span className="sub small"> · 테무 상품번호 {p.temu_goods_id}</span>}
@@ -59,6 +60,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           {p.images.length > 0 && <div className="imgs" style={{ marginTop: 12 }}>{p.images.slice(0, 5).map((u) => <img key={u} src={u} alt="" />)}</div>}
           <label htmlFor="pitch-now">누구에게 팔고 싶어요? (안 적어도 돼요)</label>
           <input id="pitch-now" name="pitch" defaultValue={p.pitch} maxLength={200} placeholder="예: 퇴근하고 지친 30대 직장인, 선물용" />
+          <p className="hint">AI가 글을 쓰고 연출 컷을 만들어요. 올리기 전에 사실과 다른 말이 없는지 꼭 확인해 주세요. 사진과 설명은 만드는 데만 AI 회사로 보내요. <a href="/privacy">자세히</a></p>
           <div className="actions">
             <button className="btn primary block" disabled={p.status === "uploading"}>상세페이지 만들기 · 크레딧 {CREDIT_COST.detailPage}</button>
           </div>
