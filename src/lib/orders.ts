@@ -13,6 +13,7 @@ import { CARRIERS } from "./carriers";
 import { DELAY_REASONS, krPhone, kstDate } from "./market-base";
 import { sendDigest } from "./digest";
 import { syncMalls } from "./wholesale";
+import { pullReplies, replyAddress } from "./mail-replies";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, readBook, templateFrom, toTsv, type SheetRow, type Template } from "./order-sheet";
 export { CARRIERS };
 
@@ -359,7 +360,7 @@ export const sheetGroups = (sellerId: string) =>
 
 /** 발주서를 공급처 메일로 보낸다. 새 발주가 없으면 송장 대기 중인 발주 전체를 다시 보낸다. */
 export async function mailSheet(sellerId: string, supplierId: string, poIds?: string[]) {
-  const [g] = await withSeller(sellerId, (tx) => tx`select name, contact_email, link_token_enc from suppliers where id = ${supplierId}`);
+  const [g] = await withSeller(sellerId, (tx) => tx`select id, name, contact_email, link_token_enc, link_token_hash from suppliers where id = ${supplierId}`);
   if (!g) throw new Error("없는 공급처예요");
   const seller = await sellerOf(sellerId);
   if (!g.contact_email) throw new Error("공급처 메일 주소가 없어요. 공급처 화면에서 넣어 주세요");
@@ -372,7 +373,7 @@ export async function mailSheet(sellerId: string, supplierId: string, poIds?: st
   }
   if (!sheet.count) throw new Error("보낼 발주가 없어요");
   try { await sendMail({
-    to: g.contact_email, replyTo: seller.email, // 공급처가 답장한 송장 파일은 셀러가 받는다
+    to: g.contact_email, replyTo: replyAddress(g as { id: string; link_token_hash: string }) ?? seller.email, // 답장한 송장 파일은 자동으로 읽는다. 답장 메일함이 없으면 셀러가 받는다
     subject: `[셀러픽] ${seller.name} 발주서 ${sheet.count}건 (${today()})`,
     text: `${g.name} 담당자님, 발주서 ${sheet.count}건을 보내 드려요.\n\n송장은 둘 중 편한 방법으로 알려 주세요.\n1) 첨부한 파일의 택배사·송장번호 칸을 채워 이 메일에 답장\n2) 아래 링크에서 바로 입력\n${linkUrl(g as { link_token_enc: string | null }) ?? ""}`,
     attachments: [{ filename: sheet.filename, content: sheet.data }],
@@ -744,7 +745,9 @@ async function syncEach() {
     await sendScheduled(s.id, s.plan).catch((e) => console.error("시간 맞춘 발주 실패", s.id, e));
     await sendDigest(s.id).catch((e) => console.error("알림 메일 실패", s.id, e));
   };
+  const replies = pullReplies().catch((e) => console.error("답장 메일함을 열지 못함", (e as Error).message));
   const queue = sellers.values();
   await Promise.all(Array.from({ length: 5 }, async () => { for (const s of queue) await one(s as unknown as { id: string; plan: PlanId }); }));
+  await replies;
   return result;
 }
