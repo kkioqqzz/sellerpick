@@ -6,7 +6,7 @@ import { listClaims, listPayouts, openPurchaseOrders } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import {
   addDepositAction, connectMallAction, mailSheetAction, mallOrderAction, markPaidAction, placeMallAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction, shipFeeAction,
-  sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction,
+  sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction, notifySupplierAction, trackingTextAction,
 } from "../../../actions";
 import { DEFAULT_TEMPLATE, FIELDS, FORMATS } from "@/lib/order-sheet";
 import { getSheetTemplate } from "@/lib/orders";
@@ -14,6 +14,8 @@ import { CopySheet, DownloadSheet, FilePick } from "@/components/sheet-buttons";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { Toggle } from "@/components/app-frame";
 import { I } from "@/components/icons";
+import { PasteTracking } from "@/components/paste-tracking";
+import { alimtalkReady } from "@/lib/alimtalk";
 import { TrackingForm } from "@/components/tracking-form";
 import { TimePicks } from "@/components/time-picks";
 import { getAutomation } from "@/lib/automation";
@@ -43,7 +45,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         created: "공급사를 추가했어요. 아래 전용 링크를 공급사에 보내 주세요.", rotated: "링크를 새로 만들었어요. 예전 링크는 이제 안 열려요.",
         paid: "지급 완료로 표시했어요.", tracked: "송장을 넣었어요.", trusted: "바꿨어요.", deposited: "예치금을 기록했어요.",
         resolved: "환급을 정리했어요.", template: "발주서 양식을 바꿨어요. 다음 발주서부터 이 칸대로 나가요.", mailed: "발주서를 메일로 보냈어요.",
-        filed: "송장 파일을 넣고 판매처에 등록했어요.", mailSaved: "발주 메일을 저장했어요.", copied: "복사했어요.",
+        filed: "송장을 넣고 판매처에 등록했어요.", notified: "공급처에 알림톡으로 발주 링크를 보냈어요.", mailSaved: "저장했어요.", copied: "복사했어요.",
         mallOn: "도매몰에 연결했어요.", mallOff: "도매몰 연결을 끊었어요.", mallPlaced: "도매몰에 주문을 넣었어요. 송장이 나오면 자동으로 가져와요.", mallSaved: "저장했어요.", shipSaved: "배송비를 저장했어요. 다음 발주부터 붙어요.",
       }} />
 
@@ -134,7 +136,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         <div className="panel">
           <form action={setTrustedAction.bind(null, sup.id, !sup.trusted)} className="switch-card" style={{ padding: 20 }}>
             <span className="t"><b>{sup.trusted ? "믿고 맡기는 중" : "직접 발주서 보내기"}</b>
-              <small>{sup.mall_session_enc ? "켜면 새 발주를 도매몰에 자동으로 넣어요. 건별·하루 한도 안에서만 결제하고, 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요." : "켜면 자동화 설정에 따라 이 공급사에는 발주서 메일이 자동으로 나가고, 예치금에서 한도 안으로 지급해요. 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요."}</small></span>
+              <small>{sup.mall_session_enc ? "켜면 새 발주를 도매몰에 자동으로 넣어요. 건별·하루 한도 안에서만 결제하고, 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요." : "켜면 자동화 설정에 따라 이 공급사에는 발주서 메일이나 알림톡이 자동으로 나가고, 예치금에서 한도 안으로 지급해요. 송장까지 끝난 발주가 한 건 이상 있어야 켤 수 있어요."}</small></span>
             <Toggle name="trusted" label="믿고 맡기기" defaultChecked={sup.trusted} autoSubmit disabled={!pro && !sup.trusted} />
           </form>
           <form action={addDepositAction.bind(null, sup.id)}>
@@ -155,6 +157,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             <DownloadSheet href={`/suppliers/${sup.id}/sheet`} label="파일 받기" primary />
             <CopySheet href={`/suppliers/${sup.id}/sheet?copy=1`} />
             {sup.contact_email && <form action={mailSheetAction.bind(null, sup.id, `/suppliers/${sup.id}`)}><button className="btn sm"><I name="mail" />메일로 보내기</button></form>}
+            {sup.contact_phone && alimtalkReady() && <form action={notifySupplierAction.bind(null, sup.id, `/suppliers/${sup.id}`)}><button className="btn sm">알림톡 보내기</button></form>}
             <form action={trackingFileAction.bind(null, `/suppliers/${sup.id}`)} className="actions" style={{ margin: 0 }}>
               {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="엑셀 비밀번호" style={{ width: 140 }} />}
               <FilePick label="송장 파일 올리기" />
@@ -165,6 +168,9 @@ export default async function SupplierPage({ params, searchParams }: { params: P
           <div>
             <label htmlFor="emails" style={{ marginTop: 0 }}>발주 메일 (여러 개면 쉼표로)</label>
             <input id="emails" name="emails" defaultValue={sup.contact_email ?? ""} placeholder="order@example.com" />
+            <label htmlFor="phone">메일을 안 쓰면 휴대폰 (알림톡으로 발주 링크를 보내요)</label>
+            <input id="phone" name="phone" inputMode="tel" defaultValue={sup.contact_phone ?? ""} placeholder="010-0000-0000" />
+            {!alimtalkReady() && <p className="hint">알림톡은 준비 중이에요. 번호를 적어 두면 열리는 대로 쓸 수 있어요. 그전에는 아래 전용 링크를 보내 주세요.</p>}
             {pro && (<>
               <label className="switch-card" style={{ margin: "16px 0 8px" }}>
                 <span className="t"><b>이 공급처만 발주 시각 따로</b><small>끄면 전체 설정({auto.order_times.join(", ") || "주문 들어올 때마다"})을 따라요</small></span>
@@ -242,6 +248,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         <div className="sec">
           <h2>송장 대기 <small>{waiting.length}건</small></h2>
           <p className="hint" style={{ margin: "-4px 0 8px" }}>공급사가 메일·전화로 송장을 알려 주면 여기서 대신 넣어도 돼요.</p>
+          <PasteTracking action={trackingTextAction.bind(null, `/suppliers/${sup.id}`)} title="카톡·문자로 받은 송장 붙여 넣기" />
           <div className="panel">
             {waiting.map((o) => (
               <div key={o.id}>

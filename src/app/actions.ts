@@ -31,7 +31,7 @@ import { FIELDS, FORMATS, type Field, type SheetFormat } from "@/lib/order-sheet
 import { PasswordNeeded } from "@/lib/office-crypto";
 import { CONNECT_TYPES, createSupplier, rotateLink, setShipFee, setSupplierMail, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  applyTrackingFile, cancelOrder, clearAlert, delayOrder, dropClaim, finishClaim, openClaim, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  applyTrackingFile, applyTrackingText, notifySupplier, cancelOrder, clearAlert, delayOrder, dropClaim, finishClaim, openClaim, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
   setSheetTemplate, submitTracking, syncOrders, templateFromFile,
 } from "@/lib/orders";
 import {
@@ -368,7 +368,7 @@ export async function supplierMailAction(id: string, f: FormData) {
   const s = await requireSeller();
   await attempt(`/suppliers/${id}`, async () => {
     const times = f.get("ownTimes") === "on" ? cleanTimes(f.getAll("time").map(String)) : null;
-    await setSupplierMail(s.id, id, str(f, "emails"), times);
+    await setSupplierMail(s.id, id, str(f, "emails"), times, str(f, "phone"));
     return `/suppliers/${id}?mailSaved=1#sheet`;
   });
 }
@@ -555,6 +555,25 @@ export async function importOrdersAction(f: FormData) {
 export async function mailSheetAction(supplierId: string, back: string) {
   const s = await requireSeller();
   await attempt(back, async () => `${back}${back.includes("?") ? "&" : "?"}mailed=${await mailSheet(s.id, supplierId)}`);
+}
+
+export async function notifySupplierAction(supplierId: string, back: string) {
+  const s = await requireSeller();
+  await attempt(back, async () => { await notifySupplier(s.id, s.plan, supplierId); return `${back}?notified=1`; });
+}
+
+/** 카톡·문자에서 복사한 송장 글 넣기. */
+export async function trackingTextAction(back: string, f: FormData) {
+  const s = await requireSeller();
+  await attempt(back, async () => trackingResult(await applyTrackingText(s.id, str(f, "text").slice(0, 100_000)), back));
+}
+
+export async function supplierTrackingTextAction(token: string, f: FormData) {
+  await attempt(`/s/${token}`, async () => {
+    const sup = await supplierByToken(token);
+    if (!sup) throw new Error("링크가 바뀌었거나 없는 링크예요");
+    return trackingResult(await applyTrackingText(sup.seller_id, str(f, "text").slice(0, 100_000), sup.id), `/s/${token}`);
+  });
 }
 
 export async function trackingFileAction(back: string, f: FormData) {

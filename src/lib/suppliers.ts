@@ -11,7 +11,7 @@ export const CONNECT_TYPES: Record<ConnectType, string> = {
 };
 
 export type Supplier = {
-  id: string; name: string; connect_type: ConnectType; contact_email: string | null; memo: string;
+  id: string; name: string; connect_type: ConnectType; contact_email: string | null; contact_phone: string | null; memo: string;
   link_token_enc: string | null; open_count: number; unpaid_krw: number;
   trusted: boolean; deposit_krw: number; claims_krw: number;
   order_times: string[] | null; ship_fee_krw: number;
@@ -48,15 +48,17 @@ export async function createSupplier(sellerId: string, f: { name: string; connec
     values (${sellerId}, ${f.name}, ${f.connectType}, ${f.email}, ${f.memo}, ${t.hash}, ${t.enc}) returning id`)[0].id as string);
 }
 
-/** 발주 메일 주소(쉼표로 여러 개)와 이 공급처만의 발주 시각(null 이면 전체 설정). */
-export async function setSupplierMail(sellerId: string, id: string, emails: string, times: string[] | null) {
+/** 발주 메일 주소(쉼표로 여러 개), 알림톡 받을 휴대폰,  이 공급처만의 발주 시각(null 이면 전체 설정). */
+export async function setSupplierMail(sellerId: string, id: string, emails: string, times: string[] | null, phone = "") {
   const list = emails.split(/[,;\s]+/).filter(Boolean);
   if (list.length > 5) throw new Error("메일 주소는 5개까지 넣을 수 있어요");
   if (list.some((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))) throw new Error("이메일을 확인해 주세요");
+  const tel = phone.replace(/\D/g, "");
+  if (tel && !/^01[016789]\d{7,8}$/.test(tel)) throw new Error("휴대폰 번호를 확인해 주세요 (010으로 시작)");
   await withSeller(sellerId, async (tx) => {
     const [s] = await tx`select connect_type from suppliers where id = ${id}`;
     if (s?.connect_type === "email" && !list.length) throw new Error("이메일 발주서 공급사는 이메일 주소가 필요해요");
-    await tx`update suppliers set contact_email = ${list.join(", ") || null}, order_times = ${times}, last_scheduled_at = now() where id = ${id}`;
+    await tx`update suppliers set contact_email = ${list.join(", ") || null}, contact_phone = ${tel || null}, order_times = ${times}, last_scheduled_at = now() where id = ${id}`;
   });
 }
 

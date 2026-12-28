@@ -2,7 +2,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser, type Attachment } from "mailparser";
 import { sql } from "./db";
 import { sendMail } from "./mailer";
-import { applyTrackingFile } from "./orders";
+import { applyTrackingFile, applyTrackingText } from "./orders";
 
 // 공급처가 발주서 메일에 답장하면 송장 파일을 읽어 판매처 등록까지 넘긴다. 답장은 늘 셀러에게도 그대로 전달한다.
 // 받는 주소는 공급처마다 다르다: 메일함+<공급처 id 32자><전용 링크 해시 앞 12자>@도메인. 전용 링크를 새로 만들면 옛 주소로는 송장을 못 넣는다.
@@ -28,18 +28,19 @@ export async function handleReply(raw: Buffer) {
 
   let done = 0, same = 0;
   const notes: string[] = [];
-  const apply = async (buf: Buffer, name: string) => {
-    const r = await applyTrackingFile(s.seller_id, buf, name, s.id);
+  const add = (name: string, r: Awaited<ReturnType<typeof applyTrackingFile>>) => {
     done += r.done; same += r.same;
     notes.push(...r.problems.map((p) => `${name} ${p.line}번째 줄 (${p.orderNo}): ${p.reason}`));
   };
+  const apply = async (buf: Buffer, name: string) => add(name, await applyTrackingFile(s.seller_id, buf, name, s.id));
   if (key(s.id, s.link_token_hash) !== k) notes.push("전용 링크를 새로 만들기 전의 발주서에 온 답장이라 송장을 넣지 않았어요");
   else {
     const files = mail.attachments.filter((a: Attachment) => SHEET.test(a.filename ?? ""));
     for (const a of files) await (a.size > 10e6 ? Promise.reject(new Error("10MB보다 커서 읽지 않았어요")) : apply(a.content, a.filename!)).catch((e) => notes.push(`${a.filename}: ${(e as Error).message}`));
     // 파일 대신 엑셀 표를 본문에 붙여 넣은 답장. 표가 송장표가 아닌 메일이 더 많으니 못 읽어도 따로 알리지 않는다.
     if (!files.length && mail.html && /<table[\s>]/i.test(mail.html)) await apply(Buffer.from(mail.html), "본문 표").catch(() => {});
-    if (!done && !same && !notes.length) notes.push("답장에서 송장 표를 찾지 못했어요. 송장이 적혀 있으면 주문 화면에서 직접 넣어 주세요");
+    if (!files.length && !done && !same && !notes.length && mail.text) await applyTrackingText(s.seller_id, mail.text, s.id).then((r) => add("본문", r)).catch(() => {});
+    if (!done && !same && !notes.length) notes.push("답장에서 송장을 찾지 못했어요. 송장이 적혀 있으면 주문 화면에서 직접 넣어 주세요");
   }
 
   const result = [done && `송장 ${done}건을 넣었어요`, same && `이미 넣은 송장이 ${same}건 있어요`, notes.length && `확인할 것이 ${notes.length}건 있어요`].filter(Boolean).join(". ");

@@ -29,6 +29,7 @@ export default function Privacy() {
         <tbody>
           <tr><td>Amazon Web Services(서울 리전)</td><td>서버 운영</td><td>모든 저장 정보</td></tr>
           <tr><td>Anthropic, PBC(미국)</td><td>AI 상세페이지 글, AI 상담 답</td><td>상품 사진과 설명, 고객이 상담 창에 적은 글, 주문 상태(이름과 주소는 보내지 않음)</td></tr>
+          <tr><td>솔라피, 카카오(대한민국)</td><td>공급처에 발주 알림톡과 문자 보내기</td><td>공급처 이름과 휴대폰 번호, 셀러 이름, 발주 건수, 전용 링크(고객 정보는 보내지 않음)</td></tr>
           <tr><td>Higgsfield(미국)</td><td>AI 연출 사진</td><td>상품 사진과 연출 설명</td></tr>
         </tbody>
       </table>

@@ -72,7 +72,7 @@ it("본문에 붙인 표도 읽고, 표가 없는 답장은 셀러에게 넘긴�
   await arrive(a.to, { text: "그 상품은 품절이에요" });
   await pullReplies();
   expect((await a.row("RC-1")).tracking_number).toBe("123456789012");
-  expect(mails[1].text).toContain("송장 표를 찾지 못했어요");
+  expect(mails[1].text).toContain("송장을 찾지 못했어요");
   expect(mails[1].text).toContain("품절이에요");
 });
 
