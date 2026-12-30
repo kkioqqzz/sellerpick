@@ -10,7 +10,7 @@ import { playautoMall } from "./markets-more";
 import { automationOf, autoOrderCandidates, autoPay } from "./automation";
 import { dueSlot } from "./schedule";
 import { CARRIERS } from "./carriers";
-import { DELAY_REASONS, krPhone, kstDate } from "./market-base";
+import { DELAY_REASONS, FORMS, appReady, krPhone, kstDate, type KeyPlatform } from "./market-base";
 import { sendDigest } from "./digest";
 import { syncMalls } from "./wholesale";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, readBook, templateFrom, toTsv, type SheetRow, type Template } from "./order-sheet";
@@ -561,7 +561,7 @@ export async function pushTracking(sellerId: string, poId: string) {
   if (x.platform === "file" && !x.is_test) return; // 엑셀로 넣은 주문은 송장 파일로 내보낼 때 끝난다
   try {
     const m = x.is_test ? null : (await liveMarkets(sellerId)).find((m) => m.platform === x.platform);
-    if (!m && !x.is_test) throw new Error(`${PLATFORM_NAMES[x.platform as Platform]} 연결이 꺼져 있어요. 설정에서 연결한 뒤 다시 등록해 주세요`);
+    if (!m && !x.is_test) throw new Error(x.platform !== "temu" && !appReady(x.platform) ? FORMS[x.platform as KeyPlatform].pending : `${PLATFORM_NAMES[x.platform as Platform]} 연결이 꺼져 있어요. 설정에서 연결한 뒤 다시 등록해 주세요`);
     const box = x.market_ref.shipmentBoxId; // 쿠팡 묶음배송
     const mates = m && box ? await withSeller(sellerId, (tx) => tx`
       select o.market_ref from purchase_orders po join orders o on o.id = po.order_id
@@ -696,7 +696,7 @@ export async function finishClaim(sellerId: string, orderId: string, refundKrw: 
 }
 
 /**
- * 발송지연. 스마트스토어는 공식 API로 판매처에 바로 알리고, 다른 판매처는 셀러가 판매처 화면에서 처리한 날짜를 적어 기한만 맞춘다.
+ * 발송지연. 스마트스토어를 연결해 쓸 때는 공식 API로 바로 알리고, 다른 판매처는 셀러가 판매처 화면에서 처리한 날짜를 적어 기한만 맞춘다.
  * 새 기한은 그날 밤까지다.
  */
 export async function delayOrder(sellerId: string, orderId: string, day: string, reason: string) {
@@ -707,7 +707,7 @@ export async function delayOrder(sellerId: string, orderId: string, day: string,
     select o.* from orders o left join purchase_orders po on po.order_id = o.id
     where o.id = ${orderId} and (o.status = 'new' or (o.status = 'ordered' and po.status = 'sent'))`);
   if (!o) throw new Error("아직 안 보낸 주문만 미룰 수 있어요");
-  if (o.platform === "naver" && !o.is_test) {
+  if (o.platform === "naver" && !o.is_test && appReady("naver")) {
     const m = (await liveMarkets(sellerId)).find((x) => x.platform === "naver");
     if (!m) throw new Error("스마트스토어 연결이 꺼져 있어요. 설정에서 연결해 주세요");
     await market.delay(m, { orderSn: o.temu_order_sn, parentOrderSn: o.temu_parent_order_sn, ref: o.market_ref }, due, reason);

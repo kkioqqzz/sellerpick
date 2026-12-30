@@ -116,6 +116,7 @@ describe("반품·교환과 정산", () => {
   });
 
   it("스마트스토어: 요청을 가져와 표시하고, 철회되면 지우고, 발송지연을 보낸다", async () => {
+    vi.stubEnv("NAVER_API_APPROVED", "1"); // 승인 뒤 켰을 때
     const { s, pid, row } = await shop("l-naver@test.kr");
     await withSeller(s, (tx) => tx`insert into store_connections (seller_id, platform, creds_enc, test_mode)
       values (${s}, 'naver', ${encrypt(JSON.stringify({ clientId: "id-l", clientSecret: "$2a$04$abcdefghijklmnopqrstuu" }))}, false)`);

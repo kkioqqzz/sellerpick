@@ -49,7 +49,7 @@ export default async function Settlement({ searchParams }: { searchParams: Searc
               </div>
             ))}
           </div>
-          <p className="hint">처음엔 {DEFAULT_FEE}%로 어림해요. 스마트스토어처럼 판매처가 정산 예정 금액을 알려 준 주문은 그 금액을 그대로 써요.</p>
+          <p className="hint">처음엔 {DEFAULT_FEE}%로 어림해요. 판매처가 정산 예정 금액을 알려 준 주문은 그 금액을 그대로 써요.</p>
         </div>
       )}
       {!rows.length && <div className="notice"><span>이 달에 들어온 주문이 없어요. 팔기 전에 얼마 남는지는 <Link href="/margin">마진 계산기</Link>로 볼 수 있어요.</span></div>}

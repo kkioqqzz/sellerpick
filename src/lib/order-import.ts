@@ -4,10 +4,10 @@ import { kstDate, kstDay } from "./market-base";
 import { insertOrder, runAutoOrder } from "./orders";
 import { buildSheet, findHeader, guessColumns, normPhone, readBook, type Column, type Field, type SheetRow, type Template } from "./order-sheet";
 
-// API로 못 붙이는 판매처(롯데온·SSG·오늘의집·개인 쇼핑몰 …): 관리자 화면에서 받은 주문 엑셀을 넣고, 송장 파일을 받아 다시 올린다.
+// API로 못 붙이는 판매처(스마트스토어·롯데온·SSG·오늘의집·개인 쇼핑몰 …): 관리자 화면에서 받은 주문 엑셀을 넣고, 송장 파일을 받아 다시 올린다.
 
 export type ImportResult = { added: number; same: number; problems: { line: number; reason: string }[] };
-type Line = { line: number; orderNo: string; goods: string; option: string; code: string; qty: number; date: Date | null; name: string; phone: string; zip: string; addr: string; memo: string };
+type Line = { line: number; orderNo: string; goods: string; option: string; code: string; qty: number; date: Date | null; shipBy: Date | null; name: string; phone: string; zip: string; addr: string; memo: string };
 
 /** 주문 파일에서 주문 줄을 뽑는다. 취소·반품 줄은 뺀다. */
 export function parseOrders(sheets: { rows: string[][] }[]) {
@@ -22,6 +22,7 @@ export function parseOrders(sheets: { rows: string[][] }[]) {
   }
   // 주소가 기본·상세 두 칸으로 나뉜 파일이 많다.
   const detail = cols.findIndex((c, i) => i !== at("addr") && /(상세|나머지)\s*(주소|배송지)|주소\s*2/.test(c.h));
+  const dueAt = cols.findIndex((c) => /발송\s*기한/.test(c.h));
   const state = cols.map((c, i) => [c, i] as [Column, number]).filter(([c]) => /상태|클레임/.test(c.h)).map(([, i]) => i);
   const lines: Line[] = [], problems: ImportResult["problems"] = [];
   sheet.rows.slice(hi + 1).forEach((r, i) => {
@@ -32,7 +33,7 @@ export function parseOrders(sheets: { rows: string[][] }[]) {
     const extra = detail >= 0 ? (r[detail] ?? "").trim() : "";
     const addr = extra && !v("addr").includes(extra) ? `${v("addr")} ${extra}` : v("addr");
     const l: Line = {
-      line, orderNo, goods: v("goods"), option: v("option"), code: v("code"), qty: Number(v("qty").replace(/,/g, "") || 1), date: kstDate(v("orderDate")),
+      line, orderNo, goods: v("goods"), option: v("option"), code: v("code"), qty: Number(v("qty").replace(/,/g, "") || 1), date: kstDate(v("orderDate")), shipBy: dueAt >= 0 ? kstDate((r[dueAt] ?? "").trim()) : null,
       name: v("name"), phone: normPhone(v("phone")), zip: v("zip"), addr, memo: v("memo"),
     };
     const bad = !orderNo ? "주문번호가 비어 있음" : /^\d(\.\d+)?e\+?\d+$/i.test(orderNo) ? "주문번호가 6.01E+11처럼 잘렸음(엑셀에서 칸을 텍스트로)"
@@ -74,7 +75,7 @@ export async function importOrders(sellerId: string, plan: PlanId, mall: string,
       used.add(sn);
       added += await insertOrder(tx, sellerId, "file", {
         parentOrderSn: l.orderNo, orderSn: sn, goodsId: `${mall}:${l.code || l.goods}`, skuId: null, productId: null, goodsName: l.goods, spec: l.option || "기본",
-        quantity: l.qty, isTest: false, orderedAt: l.date ?? new Date(), ref: { mall },
+        quantity: l.qty, isTest: false, orderedAt: l.date ?? new Date(), shipBy: l.shipBy, ref: { mall },
         recipient: { name: l.name, phone: l.phone, postCode: l.zip, address: l.addr, memo: l.memo || undefined },
       });
     }
@@ -93,6 +94,11 @@ export const trackingExports = (sellerId: string) =>
 
 const TRACKING_SHEET: Template = { columns: ([["주문번호", "orderNo"], ["택배사", "carrier"], ["송장번호", "tracking"], ["상품명", "goods"], ["옵션", "option"], ["수량", "qty"], ["받는분", "name"]] as const).map(([h, f]) => ({ h, f })) };
 
+export const SMARTSTORE = "스마트스토어";
+export const isSmartstore = (mall: string) => /스마트\s*스토어|네이버|naver/i.test(mall);
+// 스마트스토어센터 '엑셀 일괄발송' 양식: 시트 이름과 칸 순서까지 맞춰야 받아 준다. 주문번호 칸에는 상품주문번호가 들어 있다.
+const SMARTSTORE_SHEET: Template = { sheet: "발송처리", columns: [{ h: "상품주문번호", f: "orderNo" }, { h: "배송방법", f: "memo" }, { h: "택배사", f: "carrier" }, { h: "송장번호", f: "tracking" }] };
+
 /** 판매처 관리자 화면에 올릴 송장 파일. 새로 나온 송장만 담고 끝난 것으로 표시한다. 새것이 없으면 지난 7일 치를 다시 준다. */
 export async function trackingSheet(sellerId: string, mall: string) {
   const rows = await withSeller(sellerId, async (tx) => {
@@ -106,8 +112,8 @@ export async function trackingSheet(sellerId: string, mall: string) {
     await tx`update purchase_orders set status = 'pushed', pushed_at = now() where id = any(${fresh.map((r) => r.id)}::uuid[])`;
     return fresh;
   });
-  const file = await buildSheet(TRACKING_SHEET, rows.map((r): SheetRow => ({
-    orderNo: r.no, carrier: r.carrier, tracking: r.tracking_number, goods: r.goods_name, option: r.spec, qty: r.quantity, name: r.recipient_masked.split(" · ")[0],
+  const file = await buildSheet(isSmartstore(mall) ? SMARTSTORE_SHEET : TRACKING_SHEET, rows.map((r): SheetRow => ({
+    orderNo: r.no, carrier: r.carrier, tracking: r.tracking_number, goods: r.goods_name, option: r.spec, qty: r.quantity, name: r.recipient_masked.split(" · ")[0], memo: "택배,등기,소포",
   })), "송장");
   return { count: rows.length, ...file, filename: `${mall}-송장-${kstDay(new Date())}-${rows.length}건.xlsx` };
 }

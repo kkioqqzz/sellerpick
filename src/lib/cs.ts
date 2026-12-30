@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { sql, withSeller } from "./db";
 import { decrypt, sha256 } from "./crypto";
-import { CS_MONTHLY_ANSWERS } from "./plans";
+import { PLANS } from "./plans";
+import { sellerPlan } from "./products";
 import { botAnswer, type ShopInfo } from "./cs-bot";
 
 export type CsSettings = ShopInfo & { enabled: boolean; public_slug: string };
@@ -95,10 +96,11 @@ async function botTurn(sellerId: string, convId: string) {
     await tx`insert into cs_messages (seller_id, conversation_id, role, body) values (${sellerId}, ${convId}, ${role}, ${text})`;
     if (handoff) await tx`update cs_conversations set status = 'handoff', handoff_reason = ${handoff}, seller_unread = true, updated_at = now() where id = ${convId}`;
   });
-  // AI 답은 크레딧 없이 요금제에 들어 있다. 한 달 한도만 둔다.
+  // AI 답은 크레딧 없이 요금제에 들어 있다. 요금제별 한 달 한도만 둔다.
   const [used] = await withSeller(sellerId, (tx) => tx`select count(*)::int as n from cs_messages where role = 'bot'
     and created_at >= date_trunc('month', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul'`);
-  if (used.n >= CS_MONTHLY_ANSWERS) return say("bot", HANDOFF_TEXT, `이번 달 AI 상담 ${CS_MONTHLY_ANSWERS.toLocaleString("ko-KR")}번을 다 씀`);
+  const limit = PLANS[await sellerPlan(sellerId)].csAnswers;
+  if (used.n >= limit) return say("bot", HANDOFF_TEXT, `이번 달 AI 상담 ${limit.toLocaleString("ko-KR")}번을 다 씀`);
   const [shop, history] = await withSeller(sellerId, async (tx) => [
     (await tx<ShopInfo[]>`select * from cs_settings where seller_id = ${sellerId}`)[0],
     await tx<CsMessage[]>`select role, body from cs_messages where conversation_id = ${convId} order by id`,

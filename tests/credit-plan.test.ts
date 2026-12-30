@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CREDIT_COST, CREDIT_WON, CS_MONTHLY_ANSWERS, PLANS } from "@/lib/plans";
+import { CREDIT_COST, CREDIT_WON, PLANS } from "@/lib/plans";
 
 // 원가 가정(2026-12-17, 실측 아님). Claude: Opus 5.5 $4/$20, Haiku 5.5 $0.10/$0.50 (백만 토큰), 1달러 1,330원.
 // 상세페이지 1개 = Opus 호출(사진 5장까지, 생각 중간) + 근거 고침 호출이 절반쯤 → 약 310원(140~760).
@@ -35,6 +35,6 @@ describe("크레딧 원가율", () => {
       expect(p.monthlyCredits % CREDIT_COST.detailPage).toBe(0);
       expect(p.priceKrw === 0 || p.priceKrw > p.monthlyCredits * CREDIT_WON).toBe(true);
     }
-    expect(CS_MONTHLY_ANSWERS * COST.csAnswer).toBeLessThan(PLANS.pro.priceKrw * 0.1); // 상담 한도를 다 써도 매출의 10% 아래
+    for (const p of [PLANS.standard, PLANS.pro]) expect(p.csAnswers * COST.csAnswer).toBeLessThan(p.priceKrw * 0.1); // 상담 한도를 다 써도 매출의 10% 아래
   });
 });

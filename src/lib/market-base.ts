@@ -36,6 +36,9 @@ export const FORMS: Record<KeyPlatform, Form> = {
   naver: {
     how: "커머스API센터(apicenter.commerce.naver.com)에서 스마트스토어 계정으로 '직접 사용' 애플리케이션을 만들고, 주문 조회·발주/발송 처리 권한을 켠 뒤 애플리케이션 ID와 시크릿을 넣어 주세요.",
     fields: [{ name: "clientId", label: "애플리케이션 ID" }, { name: "clientSecret", label: "애플리케이션 시크릿", secret: true }],
+    // 네이버는 여러 셀러의 내스토어 앱 키를 받아 쓰는 서비스를 막는다(commerce-api 토론 3463). 솔루션마켓·대행사 승인을 받으면 켠다.
+    app: ["NAVER_API_APPROVED"],
+    pending: "스마트스토어는 키 없이 주문 엑셀로 써요. 스마트스토어센터의 발주(주문)확인/발송관리에서 받은 파일을 주문 화면에 그대로 올려 주세요",
   },
   toss: {
     how: "토스쇼핑 파트너스 → 상점 이름 → 가맹점·계정 관리 → 자체 개발에서 발급한 키를 넣어 주세요.",

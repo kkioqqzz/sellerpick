@@ -4,9 +4,9 @@ import { withSeller } from "@/lib/db";
 import { CLAIMS, listAlerts, listOrders, marketName, sheetGroups, shipUrgency, type OrderRow, type SheetGroup } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import { PLATFORMS } from "@/lib/markets";
-import { DELAY_REASONS, kstDay } from "@/lib/market-base";
+import { DELAY_REASONS, appReady, kstDay } from "@/lib/market-base";
 import { listProducts } from "@/lib/products";
-import { trackingExports } from "@/lib/order-import";
+import { SMARTSTORE, isSmartstore, trackingExports } from "@/lib/order-import";
 import {
   cancelOrderAction, clearAlertAction, createTestOrderAction, delayOrderAction, dropClaimAction, finishClaimAction, openClaimAction, importOrdersAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
   trackingFileAction,
@@ -43,7 +43,7 @@ function Delay({ o }: { o: OrderRow }) {
     <details style={{ marginTop: 6 }}>
       <summary className="sub small" style={{ cursor: "pointer" }}>{o.delay_reason ? "발송지연 다시 바꾸기" : "발송지연"}</summary>
       <form action={delayOrderAction.bind(null, o.id)} style={{ marginTop: 8 }}>
-        <p className="sub small">{o.platform === "naver" ? "스마트스토어에 바로 발송지연으로 등록하고 고객에게 새 날짜가 안내돼요." : `${marketName(o)} 판매자 화면에서 먼저 발송지연을 처리한 뒤, 같은 날짜를 여기에 적어 주세요. 셀러픽이 대신 등록하지는 않아요.`}</p>
+        <p className="sub small">{o.platform === "naver" && appReady("naver") ? "스마트스토어에 바로 발송지연으로 등록하고 고객에게 새 날짜가 안내돼요." : `${marketName(o)} 판매자 화면에서 먼저 발송지연을 처리한 뒤, 같은 날짜를 여기에 적어 주세요. 셀러픽이 대신 등록하지는 않아요.`}</p>
         <div className="inline" style={{ marginTop: 8, flexWrap: "wrap" }}>
           <input type="date" name="day" min={tomorrow} required aria-label="새 발송 날짜" style={{ flex: "1 1 140px" }} />
           <select name="reason" aria-label="이유" style={{ flex: "1 1 120px" }}>{Object.entries(DELAY_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
@@ -219,17 +219,18 @@ export default async function Orders({ searchParams }: { searchParams: Search })
         <div className="panel">
           <form action={importOrdersAction}>
             <span className="t"><b>주문 엑셀 올리기</b></span>
-            <p className="sub small">롯데온·SSG·오늘의집처럼 바로 연결이 안 되는 곳에서 받은 주문 파일을 그대로 올려 주세요. 같은 주문은 한 번만 들어가요.</p>
+            <p className="sub small">스마트스토어·롯데온·SSG·오늘의집에서 받은 주문 파일을 그대로 올려 주세요. 같은 주문은 한 번만 들어가요.</p>
+            <p className="sub small">스마트스토어는 발주(주문)확인/발송관리에서 발주확인을 누른 뒤 엑셀을 받아 주세요. 파일에 걸린 비밀번호는 올린 다음에 물어봐요. 파일을 받은 뒤 들어온 취소는 판매처에서 확인하고 여기서도 주문 취소를 눌러 주세요.</p>
             <div className="inline" style={{ marginTop: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <input name="mall" required maxLength={30} list="malls" placeholder="판매처 이름 (예: 롯데온)" aria-label="판매처 이름" style={{ flex: "1 1 160px" }} />
-              <datalist id="malls">{exports.map((x) => <option key={x.mall} value={x.mall} />)}</datalist>
+              <input name="mall" required maxLength={30} list="malls" placeholder="판매처 이름 (예: 스마트스토어)" aria-label="판매처 이름" style={{ flex: "1 1 160px" }} />
+              <datalist id="malls">{[...new Set([SMARTSTORE, ...exports.map((x) => x.mall)])].map((m) => <option key={m} value={m} />)}</datalist>
               {q.pw && <input name="password" type="password" placeholder="엑셀 비밀번호" aria-label="주문 엑셀 비밀번호" style={{ flex: "0 1 140px" }} />}
               <FilePick label="파일 고르기" accept=".xlsx,.xls,.csv" />
             </div>
           </form>
           {exports.map((x) => (
             <div key={x.mall} className="row">
-              <span className="t"><b>{x.mall} 송장 파일</b><small>{x.fresh ? `새 송장 ${x.fresh}건 · 받아서 판매처 관리자 화면에 올려 주세요` : "지난 7일 송장을 다시 받을 수 있어요"}</small></span>
+              <span className="t"><b>{x.mall} 송장 파일</b><small>{x.fresh ? `새 송장 ${x.fresh}건 · ${isSmartstore(x.mall) ? "받아서 스마트스토어 발송관리의 엑셀 일괄발송에 올려 주세요" : "받아서 판매처 관리자 화면에 올려 주세요"}` : "지난 7일 송장을 다시 받을 수 있어요"}</small></span>
               <DownloadSheet href={`/orders/tracking?mall=${encodeURIComponent(x.mall)}`} label={x.fresh ? "송장 파일 받기" : "다시 받기"} primary={x.fresh > 0} />
             </div>
           ))}

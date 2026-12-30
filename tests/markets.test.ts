@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, set() {}, delete() {} }) }));
 
@@ -112,7 +112,9 @@ describe("쿠팡", () => {
   });
 });
 
-describe("네이버 스마트스토어", () => {
+describe("네이버 스마트스토어(승인 뒤 켰을 때)", () => {
+  beforeEach(() => vi.stubEnv("NAVER_API_APPROVED", "1"));
+  afterEach(() => vi.unstubAllEnvs());
   it("결제완료 상품주문을 가져와 발주 확인하고, 발송 기한을 쓰고, 발송 처리를 보낸다", async () => {
     const secret = "$2a$04$abcdefghijklmnopqrstuu";
     const { s, pid } = await sellerWith("mk-nv@test.kr", "naver", { clientId: "cid", clientSecret: secret });

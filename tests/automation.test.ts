@@ -164,6 +164,31 @@ describe("AI 상담봇", () => {
     expect(conv.status).toBe("closed");
   });
 
+  it("한 달 답 횟수는 지금 요금제를 따르고, 기간이 끝난 셀러는 무료 횟수로 센다", async () => {
+    const { s } = await setup("cs3@test.kr");
+    await saveCsSettings(s, { enabled: true, store_name: "가게", shipping_info: "2~3일", return_policy: "7일 이내", hours: "", extra_faq: "" });
+    const token = await customerSays(s, undefined, "배송 얼마나 걸려요?");
+    const [c] = await listConversations(s);
+    await customerSays(s, undefined, "다른 고객이에요"); // 답 기록은 다른 대화에 쌓는다(대화마다 한 시간 60개 제한)
+    const other = (await listConversations(s)).find((x) => x.id !== c.id)!;
+    const used = (n: number) => withSeller(s, async (tx) => {
+      await tx`delete from cs_messages`;
+      await tx`update cs_conversations set status = 'bot', handoff_reason = null`;
+      await tx`insert into cs_messages (seller_id, conversation_id, role, body) select ${s}, ${other.id}, 'bot', '답' from generate_series(1, ${n}::int)`;
+    });
+    const ask = async (plan: string, until: string | null, n: number) => {
+      await sql`update sellers set plan = ${plan}, plan_until = ${until}::timestamptz where id = ${s}`;
+      await used(n);
+      await customerSays(s, token, "배송 얼마나 걸려요?");
+      return (await listConversations(s)).find((x) => x.id === c.id)!.handoff_reason;
+    };
+    for (const [plan, n] of [["free", 50], ["standard", 500], ["pro", 2000]] as const) {
+      expect(await ask(plan, null, n - 1), plan).toBeNull();
+      expect(await ask(plan, null, n), plan).toBe(`이번 달 AI 상담 ${n.toLocaleString("ko-KR")}번을 다 씀`);
+    }
+    expect(await ask("pro", "2026-01-01", 50)).toBe("이번 달 AI 상담 50번을 다 씀");
+  });
+
   it("다른 셀러는 대화를 못 본다", async () => {
     const other = await signUp("cs2@test.kr", "pw-12345678", "O");
     expect(await listConversations(other)).toHaveLength(0);

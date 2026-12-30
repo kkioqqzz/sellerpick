@@ -12,7 +12,7 @@ import { withSeller } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { checkMarket } from "@/lib/markets";
 import { cafe24Authorize } from "@/lib/markets-more";
-import { FORMS, type KeyPlatform } from "@/lib/market-base";
+import { FORMS, appReady, type KeyPlatform } from "@/lib/market-base";
 import { cleanTimes } from "@/lib/schedule";
 import { importOrders } from "@/lib/order-import";
 import { connectMall, disconnectMall, placeMallOrders, releaseMallOrder, setMallOption, setMallOrderNo } from "@/lib/wholesale";
@@ -320,6 +320,7 @@ export async function saveMarketAction(platform: KeyPlatform, f: FormData) {
   const s = await requireSeller();
   await attempt(`/settings#${platform}`, async () => {
     if (!Object.hasOwn(FORMS, platform)) throw new Error("없는 판매처예요");
+    if (!appReady(platform)) throw new Error(FORMS[platform].pending); // 아직 못 붙이는 곳은 테스트 모드로도 키를 받지 않는다
     const days = Math.max(1, Math.min(int(f, "shipmentLimitDay") ?? 2, 30));
     const testMode = f.get("testMode") === "on";
     const [old] = await withSeller(s.id, (tx) => tx`select creds_enc, last_sync_error from store_connections where platform = ${platform}`);

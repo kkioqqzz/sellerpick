@@ -60,6 +60,7 @@ export default async function Settings({ searchParams }: { searchParams: Search 
                 <td key={id}>{PLANS[id].features[f as keyof typeof FEATURE_NAMES] ? "●" : <span className="sub">–</span>}</td>
               ))}</tr>
             ))}
+            <tr><td>AI 상담 답(한 달)</td>{(Object.keys(PLANS) as PlanId[]).map((id) => <td key={id}>{PLANS[id].csAnswers.toLocaleString("ko-KR")}번</td>)}</tr>
           </tbody>
         </table>
         <p className="sub small" style={{ marginTop: 8 }}>
@@ -96,14 +97,14 @@ export default async function Settings({ searchParams }: { searchParams: Search 
 /** 판매처 연결 카드. 접어 두고 필요한 곳만 연다. 비밀값은 저장돼 있으면 비워 둬도 그대로 둔다. */
 function MarketCard({ id, conn }: { id: KeyPlatform; conn: any }) {
   const { how, fields, ip, pending } = FORMS[id];
-  const saved = !!conn?.creds_enc, live = saved && !conn.test_mode, bad = !!conn?.last_sync_error;
   const open = appReady(id);
+  const saved = !!conn?.creds_enc, live = saved && !conn.test_mode, bad = open && !!conn?.last_sync_error;
   return (
     <details className="card fold" id={id} open={bad}>
       <summary><b>{PLATFORMS[id]}</b>
-        <span className={`dot ${bad ? "red" : live ? "green" : ""}`}>{bad ? "확인 필요" : live ? "연결됨" : !open ? "준비 중" : saved ? "테스트 모드" : "연결 전"}</span></summary>
+        <span className={`dot ${bad ? "red" : open && live ? "green" : ""}`}>{bad ? "확인 필요" : !open ? "주문 엑셀" : live ? "연결됨" : saved ? "테스트 모드" : "연결 전"}</span></summary>
       {bad && <div className="alert">{conn.last_sync_error}</div>}
-      {!open ? <p className="sub small">{pending}.</p> : (
+      {!open ? <p className="sub small">{pending}. <Link href="/orders#import">주문 엑셀 올리기</Link></p> : (
         <form action={saveMarketAction.bind(null, id)}>
           <p className="sub small">{how} 키는 암호화해서 저장하고, 테스트 모드를 끄면 저장 전에 맞는지 확인해요.</p>
           {ip && <p className="sub small" style={{ marginTop: 8 }}>{process.env.SERVER_IPS

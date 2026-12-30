@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 const mails: any[] = [];
@@ -10,14 +11,14 @@ const { signUp } = await import("@/lib/auth");
 const { decrypt, encrypt } = await import("@/lib/crypto");
 const { createManual } = await import("@/lib/products");
 const { createSupplier, setSupplierMail } = await import("@/lib/suppliers");
-const { insertOrder, linkOrderProduct, listOrders, marketName, runAutoOrder, sendScheduled, submitTracking, syncOrders } = await import("@/lib/orders");
+const { delayOrder, insertOrder, linkOrderProduct, listOrders, marketName, runAutoOrder, sendScheduled, submitTracking, syncOrders } = await import("@/lib/orders");
 const { importOrders, ledgerSheet, parseOrders, trackingExports, trackingSheet } = await import("@/lib/order-import");
-const { market } = await import("@/lib/markets");
+const { checkMarket, market } = await import("@/lib/markets");
 const { esmJwt, isMallId, xmlOrders } = await import("@/lib/markets-more");
 const { saveAutomation } = await import("@/lib/automation");
 const { dueSlot } = await import("@/lib/schedule");
-const { kstDate } = await import("@/lib/market-base");
-const { encodeCp949, readTable } = await import("@/lib/order-sheet");
+const { DELAY_REASONS, kstDate } = await import("@/lib/market-base");
+const { encodeCp949, readBook, readTable } = await import("@/lib/order-sheet");
 
 afterAll(() => sql.end());
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); mails.length = 0; mailFails = false; });
@@ -271,6 +272,29 @@ describe("기타 판매처 엑셀", () => {
     expect((await trackingSheet(s, "롯데온")).count).toBe(1); // 다시 받기
     const led = await ledgerSheet(s, a4.supplier_id ?? (await withSeller(s, (tx) => tx`select id from suppliers`))[0].id, new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 7));
     expect((await readTable(led.data, "a.xlsx"))[1][0]).toBe("매입 28,000원");
+  });
+
+  it("스마트스토어: 저장된 키는 부르지 않고, 비밀번호 걸린 주문 엑셀을 읽어 일괄발송 양식으로 돌려준다", async () => {
+    const { s, pid } = await seller("mm-smart@test.kr");
+    await withSeller(s, (tx) => tx`insert into store_connections (seller_id, platform, creds_enc, test_mode) values (${s}, 'naver', ${encrypt(JSON.stringify({ clientId: "c", clientSecret: "x" }))}, false)`);
+    const net = vi.fn(); vi.stubGlobal("fetch", net);
+    expect(await syncOrders(s, "standard")).toBe(0);
+    await expect(checkMarket("naver", { clientId: "c", clientSecret: "x" })).rejects.toThrow(/주문 엑셀/);
+
+    const file = fs.readFileSync(new URL("./fixtures/sheets/smartstore-1234.xlsx", import.meta.url)); // 실제 파일의 칸 이름을 본떠 만든 것
+    await expect(importOrders(s, "standard", "스마트스토어", file, "주문.xlsx")).rejects.toThrow(/비밀번호/);
+    expect(await importOrders(s, "standard", "스마트스토어", file, "주문.xlsx", "1234")).toEqual({ added: 1, same: 0, problems: [] }); // 취소요청 줄은 뺀다
+    const [o] = await listOrders(s);
+    expect([o.temu_order_sn, o.quantity, +o.ship_by]).toEqual(["2026122811110001", 2, +new Date("2027-01-04T23:59:59+09:00")]);
+    const later = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    await delayOrder(s, o.id, later, Object.keys(DELAY_REASONS)[0]); // 다른 판매처처럼 날짜만 적는다
+    await linkOrderProduct(s, o.id, pid);
+    await runAutoOrder(s, "standard");
+    await submitTracking(s, (await listOrders(s))[0].po_id!, "CJ대한통운", "601234567890");
+    const out = await trackingSheet(s, "스마트스토어");
+    expect((await readBook(out.data, out.filename)).sheets).toMatchObject([{ name: "발송처리", rows: [
+      ["상품주문번호", "배송방법", "택배사", "송장번호"], ["2026122811110001", "택배,등기,소포", "CJ대한통운", "601234567890"]] }]);
+    expect(net).not.toHaveBeenCalled();
   });
 
   it("나뉜 주소를 합치고 받는 분과 구매자를 섞지 않는다", () => {
