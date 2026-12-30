@@ -29,8 +29,9 @@ const esmHow = "ESM 트레이딩 API를 신청해 승인받아야 해요(심사�
 
 export const FORMS: Record<KeyPlatform, Form> = {
   coupang: {
-    how: "쿠팡 Wing → 판매자정보 → 추가판매정보 → 오픈API 키 발급에서 받은 업체코드·Access Key·Secret Key를 넣어 주세요. 연동 업체는 '직접 연동'으로 고르면 돼요.",
+    how: "쿠팡 Wing → 판매자정보 → 추가판매정보 → 오픈API 키 발급에서 '자체개발(직접입력)'을 고르고, 아래에 적힌 서버 IP를 추가한 뒤 받은 업체코드·Access Key·Secret Key를 넣어 주세요. 키는 180일마다 끝나서 새로 발급해 다시 넣어야 해요.",
     fields: [{ name: "vendorId", label: "업체코드 (A로 시작)" }, { name: "accessKey", label: "Access Key", secret: true }, { name: "secretKey", label: "Secret Key", secret: true }],
+    ip: true,
   },
   naver: {
     how: "커머스API센터(apicenter.commerce.naver.com)에서 스마트스토어 계정으로 '직접 사용' 애플리케이션을 만들고, 주문 조회·발주/발송 처리 권한을 켠 뒤 애플리케이션 ID와 시크릿을 넣어 주세요.",

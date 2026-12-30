@@ -23,7 +23,7 @@ export default async function Credits({ searchParams }: { searchParams: Search }
         <p className="big">{b}</p>
         <p className="sub small" style={{ marginTop: 8 }}>
           상세페이지 1개(1·2·3안)에 {CREDIT_COST.detailPage}, 연출 컷 1장에 {CREDIT_COST.shot} 크레딧을 써요. 말로 고치기와 AI 상담은 크레딧 없이 써요.{" "}
-          {PLANS[s.plan].name} 요금제는 매달 {PLANS[s.plan].monthlyCredits} 크레딧을 드리고, 그달에 안 쓴 요금제 크레딧은 다음 달로 넘어가지 않아요. 충전한 크레딧은 그대로 남아요.
+          {PLANS[s.plan].name} 요금제는 {s.plan === "free" ? "매달 1일" : "결제한 날부터 한 달마다"} {PLANS[s.plan].monthlyCredits} 크레딧을 드리고, 안 쓴 요금제 크레딧은 다음 달로 넘어가지 않아요. 충전한 크레딧은 그대로 남아요.
           만들다 실패하면 크레딧은 자동으로 돌려드려요.
         </p>
       </div>

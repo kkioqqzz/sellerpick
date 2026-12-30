@@ -31,6 +31,37 @@ describe("요금제 기간", () => {
   });
 });
 
+describe("요금제 크레딧 주기", () => {
+  it("한 달만 결제하면 달이 바뀌어도 한 번만, 이어 내면 결제한 날마다, 바꾸면 차이와 남은 날만큼만 준다", async () => {
+    const { monthlyTopUp } = await import("@/lib/credits");
+    const s = await signUp("cycle@test.kr", "pw-12345678", "P");
+    const got = async () => {
+      const plan = await sellerPlan(s);
+      await withSeller(s, (tx) => monthlyTopUp(tx, s, plan));
+      return (await sql`select coalesce(sum(delta), 0)::int as n from credit_ledger where seller_id = ${s} and kind = 'plan'`)[0].n;
+    };
+    const pass = async (days: number) => { // 시간이 days 만큼 흐른 것처럼
+      await sql`update sellers set credit_from = credit_from - make_interval(days => ${days}), plan_until = plan_until - make_interval(days => ${days}) where id = ${s}`;
+      await sql`update credit_ledger set created_at = created_at - make_interval(days => ${days}) where seller_id = ${s}`;
+    };
+    expect(await got()).toBe(20); // 무료
+    await adminSetPlan(s, "standard", 1);
+    expect(await got()).toBe(220);
+    await pass(26); // 달력으로는 거의 언제나 다음 달
+    expect(await got()).toBe(220);
+    await adminSetPlan(s, "standard", 1); // 미리 이어 내도 날은 그대로
+    expect(await got()).toBe(220);
+    await pass(6);
+    expect(await got()).toBe(420);
+    await adminSetPlan(s, "pro", 1); // 이번 기간은 차이 200만
+    expect(await got()).toBe(620);
+    await pass(31);
+    const extra = await got() - 620; // 스탠다드 남은 약 28일이 프로 약 14일로 바뀐 몫
+    expect(extra).toBeGreaterThan(130); expect(extra).toBeLessThan(260);
+    expect(await got()).toBe(620 + extra);
+  });
+});
+
 describe("발송 기한", () => {
   it("기한은 주문 시각 + 발송 소요일, 공급사가 보내면 표시하지 않는다", async () => {
     const s = await signUp("ops-due@test.kr", "pw-12345678", "D");

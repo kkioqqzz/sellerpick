@@ -26,6 +26,7 @@ export async function adminSetPlan(sellerId: string, plan: string, months = 1) {
   if (!Number.isInteger(months) || months < 1 || months > 24) throw new Error("기간은 1~24개월이에요");
   await sql`
     update sellers set
+      credit_from = case when ${plan} = 'free' then null when plan_until > now() then coalesce(credit_from, now()) else now() end, -- 이어 내거나 바꿔도 크레딧 받는 날은 그대로
       plan_until = case when ${plan} = 'free' then null
         else now() + (case when plan_until > now() then (plan_until - now()) * (case plan when 'standard' then ${PLANS.standard.priceKrw}::float8 when 'pro' then ${PLANS.pro.priceKrw}::float8 else 0 end
           / ${PLANS[plan as PlanId].priceKrw || 1}::float8) else interval '0' end) + make_interval(months => ${months}) end,
