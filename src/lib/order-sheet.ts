@@ -311,6 +311,11 @@ export function pickTracking(book: Book | string[][], defaultCarrier?: string | 
 const CARRIER_WORD = /^(cj|cj택배|cj대한통운|대한통운|한진|한진택배|롯데|롯데택배|우체국|우체국택배|우편|등기|로젠|로젠택배|경동|경동택배|대신택배|대신화물|일양|일양로지스|합동|합동택배|cu|cu택배|cu편의점택배|gs|gs택배|gs포스트박스)$/i;
 const PHONE = /(?<!\d)(?:01[016789]|050\d|02|0[3-6]\d)[-\s.]?\d{3,4}[-\s.]?\d{4}(?!\d)/g;
 
+const UNKNOWN_CARRIER = /^[가-힣A-Za-z]+(택배|통운|로지스|로지스틱스|익스프레스|화물|퀵)$/;
+// 송장번호와 자릿수가 비슷한 번호. 메일 서명과 정산 이야기에 자주 있다.
+const NOT_TRACKING = /은행|계좌|예금|입금|사업자|등록번호|카드/;
+const FILLER = /운송장|송장|번호|택배|발송|출고|완료|보냈습니다|보냈어요|보냅니다|보내드립니다|했습니다|했어요|입니다|이에요|예요|이요|[^가-힣A-Za-z]/g;
+
 type Waiting = { orderNo: string; name: string };
 
 /**
@@ -319,7 +324,8 @@ type Waiting = { orderNo: string; name: string };
  */
 export function pickTrackingText(text: string, waiting: Waiting[]): TrackingLine[] {
   const out: TrackingLine[] = [];
-  let carrier: string | null = null, near: Waiting[] = [], age = 0;
+  // header: 목록 맨 위에 따로 적은 택배사(아래 줄에 모두 쓴다). once: 한 사람에게만 적은 택배사.
+  let header: string | null = null, once: string | null | undefined, near: Waiting[] = [], numberFirst = false;
   text.split(/\r?\n/).slice(0, 5000).forEach((raw, i) => {
     if (/^\s*>/.test(raw)) return; // 메일에서 인용한 지난 글
     // 카톡에서 여러 줄을 복사하면 앞에 '[보낸 사람] [오후 3:21]'이 붙는다. 보낸 사람을 받는 분으로 읽지 않는다.
@@ -333,18 +339,28 @@ export function pickTrackingText(text: string, waiting: Waiting[]): TrackingLine
       if (!here.includes(w)) here = [...here, w];
     }
     for (const w of here) s = s.replaceAll(w.name.trim(), " ");
-    s = s.replace(PHONE, " ");
+    if (NOT_TRACKING.test(s)) return;
+    s = s.replace(PHONE, " ").replace(/(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)/g, " ");
     const nums = [...new Set((s.match(/(?<!\d)\d(?:[-\s]?\d){9,13}(?!\d)/g) ?? []).map((n) => n.replace(/\D/g, "")))];
-    const word = s.split(/[^가-힣A-Za-z]+/).find((t) => CARRIER_WORD.test(t));
-    if (word) carrier = normalizeCarrier(word);
-    if (here.length) { near = here; age = 0; } else if (++age > 3) near = [];
+    const words = s.split(/[^가-힣A-Za-z]+/);
+    const word = words.find((t) => CARRIER_WORD.test(t)) ?? words.find((t) => UNKNOWN_CARRIER.test(t));
+    const plain = !words.filter((t) => t !== word).join(" ").replace(FILLER, ""); // 다른 말(모르는 이름 등)이 없는 줄
+    // 이름과 번호가 다른 줄이면 사이에 다른 말이 없을 때만 잇는다. 모르는 사람의 번호를 앞사람에게 붙이지 않게.
+    if (here.length) { near = here; once = undefined; } else if (!plain) { near = []; once = undefined; }
+    if (word) {
+      const c = CARRIER_WORD.test(word) ? normalizeCarrier(word) : null;
+      if (nums.length || near.length) once = c;
+      else header = out.some((l) => !l.carrier) ? null : c; // 번호 뒤에 택배사를 적는 글이면 다음 줄 것으로 읽지 않는다
+    }
     if (!nums.length) return;
-    // 받는 분이 안 적혔어도 기다리는 발주가 하나뿐이면 그 발주다.
-    const who = near.length ? near : waiting.length === 1 ? waiting : [];
-    const bad = nums.length > 1 ? "한 줄에 번호가 여러 개라 고를 수 없어요" : !who.length ? "받는 분을 찾지 못했어요. 이름이나 주문번호를 같이 적어 주세요"
-      : who.length > 1 ? `'${who[0].name}' 이름에 맞는 주문이 여러 건이라 고를 수 없어요. 주문번호를 같이 적어 주세요` : undefined;
-    out.push({ line: i + 1, orderNo: who.length === 1 ? who[0].orderNo : "", name: who[0]?.name ?? nums[0], phone: "", carrier, carrierRaw: "", tracking: nums[0], bad });
-    near = [];
+    // 받는 분이 안 적혔어도 기다리는 발주가 하나뿐이고 다른 말이 없으면 그 발주다.
+    const who = near.length ? near : waiting.length === 1 && plain ? waiting : [];
+    if (!who.length) numberFirst = true;
+    const carrier = once === undefined ? header : once;
+    const bad = nums.length > 1 ? "한 줄에 번호가 여러 개라 고를 수 없어요" : numberFirst && !here.length && who.length ? "번호가 앞사람 것인지 뒷사람 것인지 알 수 없어요. 이름과 번호를 한 줄에 적어 주세요" : !who.length ? "받는 분을 찾지 못했어요. 이름이나 주문번호를 같이 적어 주세요"
+      : who.length > 1 ? "이름이 같은 주문이 여러 건이라 고를 수 없어요. 주문번호를 같이 적어 주세요" : undefined;
+    out.push({ line: i + 1, orderNo: who.length === 1 ? who[0].orderNo : "", name: who[0]?.name ?? "", phone: "", carrier, carrierRaw: "", tracking: nums[0], bad });
+    near = []; once = undefined;
   });
   // 같은 번호가 서로 다른 주문에 붙었거나 한 주문에 번호가 둘이면 어느 쪽이 맞는지 모른다.
   const good = out.filter((l) => !l.bad);

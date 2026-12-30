@@ -1,6 +1,6 @@
 import { sql, withSeller, type Tx } from "./db";
 import { decrypt, encrypt } from "./crypto";
-import { maskRecipient } from "./mask";
+import { maskName, maskRecipient } from "./mask";
 import { sendMail } from "./mailer";
 import { hasFeature, type PlanId } from "./plans";
 import { linkUrl } from "./suppliers";
@@ -13,7 +13,7 @@ import { CARRIERS } from "./carriers";
 import { DELAY_REASONS, krPhone, kstDate } from "./market-base";
 import { sendDigest } from "./digest";
 import { syncMalls } from "./wholesale";
-import { pullReplies, replyAddress } from "./mail-replies";
+import { pullReplies, replyAddress, replyTrouble } from "./mail-replies";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, pickTrackingText, readBook, templateFrom, toTsv, type SheetRow, type Template, type TrackingLine } from "./order-sheet";
 export { CARRIERS };
 
@@ -422,14 +422,20 @@ export async function applyTrackingText(sellerId: string, text: string, supplier
   const open = await openPurchaseOrders(sellerId, supplierId);
   const lines = pickTrackingText(text, open.map((o) => ({ orderNo: o.temu_order_sn, name: o.recipient.name })));
   if (!lines.length) throw new Error("글에서 송장번호를 찾지 못했어요. 받는 분, 택배사, 송장번호가 있는지 확인해 주세요");
-  const used = new Map((await withSeller(sellerId, (tx) => tx`
-    select po.tracking_number as no, o.temu_order_sn as sn from purchase_orders po join orders o on o.id = po.order_id
-    where po.tracking_number = any(${lines.map((l) => l.tracking)}::text[])`)).map((r) => [r.no as string, r.sn as string]));
+  const used = await usedTracking(sellerId, lines);
   for (const l of lines) {
-    if (used.has(l.tracking) && used.get(l.tracking) !== l.orderNo) l.bad = "이미 다른 주문에 쓴 송장번호예요";
+    if (used.has(l.tracking) && !used.get(l.tracking)!.includes(l.orderNo)) l.bad = "이미 다른 주문에 쓴 송장번호예요";
     else if (!l.bad && !l.carrier) l.bad = "택배사가 안 적혀 있어요";
   }
   return applyTracking(sellerId, lines, supplierId);
+}
+
+/** 이미 쓴 송장번호와 그 주문번호들. */
+async function usedTracking(sellerId: string, lines: TrackingLine[]) {
+  const rows = await withSeller(sellerId, (tx) => tx`
+    select po.tracking_number as no, array_agg(o.temu_order_sn) as sns from purchase_orders po join orders o on o.id = po.order_id
+    where po.tracking_number = any(${lines.map((l) => l.tracking)}::text[]) group by 1`);
+  return new Map(rows.map((r) => [r.no as string, r.sns as string[]]));
 }
 
 async function applyTracking(sellerId: string, lines: TrackingLine[], supplierId?: string) {
@@ -440,6 +446,7 @@ async function applyTracking(sellerId: string, lines: TrackingLine[], supplierId
   const byNo = new Map(pos.map((p) => [p.temu_order_sn, p]));
   // 주문번호 없이 받는분·연락처만 있는 파일(공급처 자체 양식)은 송장 대기 중인 발주에서 한 건만 맞을 때 넣는다.
   const byPerson = new Map<string, (typeof pos)[number][]>();
+  const used = await usedTracking(sellerId, lines.filter((l) => !l.orderNo));
   if (lines.some((l) => !l.orderNo)) {
     for (const o of await openPurchaseOrders(sellerId, supplierId)) {
       const k = `${o.recipient.name.replace(/\s/g, "")}|${normPhone(o.recipient.phone)}`;
@@ -450,7 +457,7 @@ async function applyTracking(sellerId: string, lines: TrackingLine[], supplierId
   const saved: string[] = [];
   const problems: TrackingProblem[] = [];
   for (const l of lines) {
-    const label = l.orderNo || `${l.name} ${l.phone}`.trim();
+    const label = l.orderNo || (l.name ? maskName(l.name) : `송장 ${l.tracking}`); // 화면 주소에도 실리니 이름·연락처를 그대로 쓰지 않는다
     const fail = (reason: string) => problems.push({ line: l.line, orderNo: label, reason });
     if (l.bad) { fail(l.bad); continue; }
     let po = l.orderNo ? byNo.get(l.orderNo) : undefined;
@@ -458,6 +465,8 @@ async function applyTracking(sellerId: string, lines: TrackingLine[], supplierId
       const hits = byPerson.get(`${l.name.replace(/\s/g, "")}|${l.phone}`) ?? [];
       if (hits.length > 1) { fail("같은 받는분 주문이 여러 건이라 고를 수 없어요. 주문번호 칸을 넣어 주세요"); continue; }
       po = hits[0];
+      // 공급처가 지난 송장까지 쌓인 파일을 다시 보내면, 같은 분의 새 주문에 옛 송장이 붙을 수 있다.
+      if (used.has(l.tracking) && !(po && used.get(l.tracking)!.includes(po.temu_order_sn))) { same++; continue; }
     }
     if (!po) { fail(l.orderNo ? "셀러픽에 없는 주문번호" : "받는분·연락처가 맞는 발주가 없음"); continue; }
     if (po.tracking_number === l.tracking) { same++; continue; }
@@ -764,7 +773,7 @@ async function syncEach() {
     await sendScheduled(s.id, s.plan).catch((e) => console.error("시간 맞춘 발주 실패", s.id, e));
     await sendDigest(s.id).catch((e) => console.error("알림 메일 실패", s.id, e));
   };
-  const replies = pullReplies().catch((e) => console.error("답장 메일함을 열지 못함", (e as Error).message));
+  const replies = pullReplies().catch((e) => replyTrouble(`답장 메일함을 열지 못했어요: ${(e as Error).message}`));
   const queue = sellers.values();
   await Promise.all(Array.from({ length: 5 }, async () => { for (const s of queue) await one(s as unknown as { id: string; plan: PlanId }); }));
   await replies;

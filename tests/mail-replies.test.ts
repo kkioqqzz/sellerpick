@@ -2,10 +2,10 @@ import nodemailer from "nodemailer";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mails: any[] = [];
-let mailFails = false;
+let mailFails = false, tooBig = false;
 let inbox: { uid: number; source: Buffer; seen?: boolean }[] = [];
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, set() {}, delete() {} }) }));
-vi.mock("@/lib/mailer", () => ({ sendMail: async (m: any) => { if (mailFails) throw new Error("smtp"); mails.push(m); return true; } }));
+vi.mock("@/lib/mailer", () => ({ sendMail: async (m: any) => { if (mailFails || (tooBig && m.attachments?.length)) throw new Error("smtp"); mails.push(m); return true; } }));
 vi.mock("imapflow", () => ({ ImapFlow: class {
   on() {} async connect() {} async mailboxOpen() {} async logout() {}
   async search() { return inbox.filter((m) => !m.seen).map((m) => m.uid); }
@@ -19,12 +19,12 @@ const { signUp } = await import("@/lib/auth");
 const { createManual } = await import("@/lib/products");
 const { createSupplier, rotateLink } = await import("@/lib/suppliers");
 const O = await import("@/lib/orders");
-const { pullReplies } = await import("@/lib/mail-replies");
+const { pullReplies, replyTrouble } = await import("@/lib/mail-replies");
 
 afterAll(() => sql.end());
 beforeEach(() => {
   vi.stubEnv("SMTP_URL", "smtp://x"); vi.stubEnv("REPLY_MAIL", "songjang@om.test"); vi.stubEnv("IMAP_URL", "imaps://u:p@imap.test");
-  mails.length = 0; mailFails = false; inbox = [];
+  mails.length = 0; mailFails = false; tooBig = false; inbox = [];
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -99,6 +99,27 @@ it("링크를 새로 만든 뒤 옛 주소로 온 답장은 넣지 않고 알리
   expect(mails).toHaveLength(1);
   expect(mails[0].text).toContain("전용 링크를 새로 만들기 전");
   expect(inbox).toMatchObject([{ seen: true }]);
+});
+
+it("빈 발주서를 돌려보내고 본문에 적은 송장도 읽고, 인용된 지난 메일은 읽지 않는다", async () => {
+  const a = await shop("reply-g@x.test", ["RG-1"]);
+  await arrive(a.to, { ...csv("RG-1,,"), text: "내일 보낼게요\n\n-----Original Message-----\nRG-1 CJ 123456789011" });
+  await pullReplies();
+  expect((await a.row("RG-1")).tracking_number).toBeNull();
+  await arrive(a.to, { ...csv("RG-1,,"), text: "홍길동 CJ 123456789012" });
+  await pullReplies();
+  expect((await a.row("RG-1")).tracking_number).toBe("123456789012");
+});
+
+it("첨부가 커서 전달이 안 되면 내용만 전달하고, 아예 막히면 운영자에게 한 번 알린다", async () => {
+  vi.stubEnv("ADMIN_EMAILS", "op@x.test");
+  const a = await shop("reply-h@x.test", ["RH-1"]);
+  tooBig = true;
+  await arrive(a.to, csv("RH-1,CJ,123456789012"));
+  expect(await pullReplies()).toBe(1);
+  expect(mails[0].text).toContain("송장 회신.csv)은 전달하지 못했어요");
+  await replyTrouble("막힘"); await replyTrouble("막힘");
+  expect(mails.filter((m) => m.to === "op@x.test")).toHaveLength(1);
 });
 
 it("답장 메일함을 설정하지 않으면 답장은 지금처럼 셀러가 받는다", async () => {
