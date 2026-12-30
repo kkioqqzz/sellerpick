@@ -31,7 +31,7 @@ import { FIELDS, FORMATS, type Field, type SheetFormat } from "@/lib/order-sheet
 import { PasswordNeeded } from "@/lib/office-crypto";
 import { CONNECT_TYPES, createSupplier, rotateLink, setShipFee, setSupplierMail, supplierByToken, type ConnectType } from "@/lib/suppliers";
 import {
-  applyTrackingFile, applyTrackingText, notifySupplier, cancelOrder, clearAlert, delayOrder, dropClaim, finishClaim, openClaim, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
+  applyTrackingFile, applyTrackingText, cancelOrder, clearAlert, delayOrder, dropClaim, finishClaim, openClaim, runAutoOrder, createTestOrder, getSheetTemplate, linkOrderProduct, mailSheet, markManual, markPaid, pushTracking, resolveClaim,
   setSheetTemplate, submitTracking, syncOrders, templateFromFile,
 } from "@/lib/orders";
 import {
@@ -368,7 +368,7 @@ export async function supplierMailAction(id: string, f: FormData) {
   const s = await requireSeller();
   await attempt(`/suppliers/${id}`, async () => {
     const times = f.get("ownTimes") === "on" ? cleanTimes(f.getAll("time").map(String)) : null;
-    await setSupplierMail(s.id, id, str(f, "emails"), times, str(f, "phone"));
+    await setSupplierMail(s.id, id, str(f, "emails"), times);
     return `/suppliers/${id}?mailSaved=1#sheet`;
   });
 }
@@ -555,11 +555,6 @@ export async function importOrdersAction(f: FormData) {
 export async function mailSheetAction(supplierId: string, back: string) {
   const s = await requireSeller();
   await attempt(back, async () => `${back}${back.includes("?") ? "&" : "?"}mailed=${await mailSheet(s.id, supplierId)}`);
-}
-
-export async function notifySupplierAction(supplierId: string, back: string) {
-  const s = await requireSeller();
-  await attempt(back, async () => { await notifySupplier(s.id, s.plan, supplierId); return `${back}?notified=1`; });
 }
 
 /** 카톡·문자에서 복사한 송장 글 넣기. */

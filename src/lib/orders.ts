@@ -8,13 +8,12 @@ import type { Recipient } from "./temu";
 import { PLATFORMS as PLATFORM_NAMES, cafe24Token, credsOf, market, type MarketCreds, type MarketOrderLine, type Platform } from "./markets";
 import { playautoMall } from "./markets-more";
 import { automationOf, autoOrderCandidates, autoPay } from "./automation";
-import { dueSlot, isDayOff } from "./schedule";
+import { dueSlot } from "./schedule";
 import { CARRIERS } from "./carriers";
-import { DELAY_REASONS, krPhone, kstDate, kstIso } from "./market-base";
+import { DELAY_REASONS, krPhone, kstDate } from "./market-base";
 import { sendDigest } from "./digest";
 import { syncMalls } from "./wholesale";
 import { pullReplies, replyAddress } from "./mail-replies";
-import { alimtalkReady, sendAlimtalk, type Notice } from "./alimtalk";
 import { DEFAULT_TEMPLATE, buildSheet, normPhone, pickTracking, pickTrackingText, readBook, templateFrom, toTsv, type SheetRow, type Template, type TrackingLine } from "./order-sheet";
 export { CARRIERS };
 
@@ -348,12 +347,12 @@ export async function orderInfo(sellerId: string, orderId: string) {
   return { 받는분: r.name, 연락처: r.phone, 우편번호: r.postCode, 주소: r.address, 배송메시지: r.memo ?? "", 상품명: o.goods_name, 옵션: o.spec, 수량: String(o.quantity), 상품코드: o.supplier_code, 주문번호: o.temu_order_sn };
 }
 
-export type SheetGroup = { id: string; name: string; contact_email: string | null; contact_phone: string | null; fresh: number; waiting: number; custom: boolean };
+export type SheetGroup = { id: string; name: string; contact_email: string | null; fresh: number; waiting: number; custom: boolean };
 
 /** 주문 화면의 공급처별 발주서 묶음: 새로 보낼 발주 수와 송장을 기다리는 발주 수. */
 export const sheetGroups = (sellerId: string) =>
   withSeller(sellerId, (tx) => tx<SheetGroup[]>`
-    select s.id, s.name, s.contact_email, s.contact_phone, s.sheet_template is not null as custom,
+    select s.id, s.name, s.contact_email, s.sheet_template is not null as custom,
       count(po.id) filter (where po.sheet_sent_at is null)::int as fresh,
       count(po.id) filter (where po.sheet_sent_at is not null)::int as waiting
     from suppliers s join purchase_orders po on po.supplier_id = s.id and po.status = 'sent'
@@ -473,72 +472,6 @@ async function applyTracking(sellerId: string, lines: TrackingLine[], supplierId
   return { done, same, problems };
 }
 
-/**
- * 공급처 휴대폰으로 발주 알림톡(전용 링크)을 보낸다. 링크에서 발주 전체가 보이니 새 발주를 보낸 것으로 표시한다.
- * 실패하면 표시를 되돌려 발주가 묻히지 않게 한다.
- */
-export async function notifySupplier(sellerId: string, plan: PlanId, supplierId: string, poIds?: string[]) {
-  if (!hasFeature(plan, "approvalOrder")) throw new Error("발주는 스탠다드 요금제부터 쓸 수 있어요");
-  if (!alimtalkReady()) throw new Error("알림톡 보내기가 아직 설정되지 않았어요. 링크를 복사해 보내 주세요");
-  const x = await withSeller(sellerId, async (tx) => {
-    await tx`select pg_advisory_xact_lock(hashtext(${"notice:" + sellerId}))`;
-    const [s] = await tx`select name, contact_phone, link_token_enc, notified_at from suppliers where id = ${supplierId}`;
-    if (!s?.contact_phone) throw new Error("공급처 휴대폰 번호가 없어요. 공급처 화면에서 넣어 주세요");
-    const [{ n }] = await tx`select count(*)::int as n from suppliers where notified_at > now() - interval '1 day'`;
-    if (n >= 200) throw new Error("알림톡은 하루에 공급처 200곳까지 보낼 수 있어요"); // 발송비가 드는 버튼이라 막아 둔다
-    if (!poIds && s.notified_at && Date.now() - +s.notified_at < 6e5) throw new Error("방금 보냈어요. 10분 뒤에 다시 보낼 수 있어요");
-    const ids = (await tx`
-      update purchase_orders po set sheet_sent_at = now() from orders o
-      where o.id = po.order_id and po.supplier_id = ${supplierId} and po.status = 'sent' and po.sheet_sent_at is null and not ${claimOpen(tx)}
-        and (${poIds ?? null}::uuid[] is null or po.id = any(${poIds ?? null}::uuid[])) returning po.id`).map((r) => r.id as string);
-    const [{ open }] = await tx`select count(*)::int as open from purchase_orders where supplier_id = ${supplierId} and status = 'sent'`;
-    if (poIds ? !ids.length : !open) return null;
-    await tx`update suppliers set notified_at = now() where id = ${supplierId}`;
-    return { ids, count: ids.length || open, name: s.name as string, phone: s.contact_phone as string, link: s.link_token_enc as string };
-  });
-  if (!x) { if (poIds) return 0; throw new Error("보낼 발주가 없어요"); }
-  try { await sendNotice("order", sellerId, x); } catch (e) {
-    await withSeller(sellerId, (tx) => tx`update purchase_orders set sheet_sent_at = null where id = any(${x.ids}::uuid[]) and status = 'sent'`);
-    throw e;
-  }
-  return x.count;
-}
-
-const sendNotice = async (kind: Notice, sellerId: string, x: { count: number; name: string; phone: string; link: string }) =>
-  sendAlimtalk(kind, x.phone, { "#{공급처}": x.name, "#{셀러}": (await sellerOf(sellerId)).name, "#{건수}": String(x.count), "#{토큰}": decrypt(x.link) });
-
-/**
- * 정기 실행: 메일 대신 휴대폰을 적은 공급처(자동 발주 켬 + 믿고 맡김)에 새 발주를 알리고, 하루가 지나도 송장이 없으면 다시 알린다.
- * 주문마다 울리지 않게 발주 알림은 3시간에 한 번 모아서, 재촉은 쉬는 날을 빼고 하루 한 번 일주일까지만.
- */
-export async function autoNotices(sellerId: string, plan: PlanId, now = new Date()) {
-  const hour = Number(kstIso(now).slice(11, 13));
-  if (!hasFeature(plan, "autoOrder") || hour < 8 || hour >= 20) return;
-  const fresh = !alimtalkReady() ? [] : await withSeller(sellerId, (tx) => tx`
-    select s.id, array_agg(po.id) as po_ids
-    from purchase_orders po join orders o on o.id = po.order_id join suppliers s on s.id = po.supplier_id join automation_settings a on a.auto_order
-    where po.status = 'sent' and po.sheet_sent_at is null and not o.is_test and not ${claimOpen(tx)}
-      and s.trusted and s.contact_phone is not null and s.contact_email is null and s.mall_session_enc is null
-      and (s.notified_at is null or s.notified_at < ${now}::timestamptz - interval '3 hours')
-      and cardinality(coalesce(s.order_times, a.order_times, '{}')) = 0 -- 시각을 정한 공급처는 sendScheduled 가 보낸다
-    group by s.id`);
-  for (const f of fresh) await notifySupplier(sellerId, plan, f.id, f.po_ids).catch((e) => console.error("발주 알림톡 실패", (e as Error).message));
-
-  if (!alimtalkReady("remind") || hour < 10 || hour >= 17 || isDayOff(now)) return;
-  // 보내기 전에 때를 먼저 찍는다. 실패해도 다음 날 다시 알린다.
-  const late = await withSeller(sellerId, (tx) => tx`
-    with l as (
-      select s.id, count(*)::int as n
-      from purchase_orders po join orders o on o.id = po.order_id join suppliers s on s.id = po.supplier_id join automation_settings a on a.auto_order
-      where po.status = 'sent' and not o.is_test and not ${claimOpen(tx)} and s.trusted and s.contact_phone is not null and s.mall_session_enc is null
-        and po.sheet_sent_at < ${now}::timestamptz - interval '20 hours' and po.sheet_sent_at > ${now}::timestamptz - interval '7 days'
-        and (s.reminded_at is null or s.reminded_at < ${now}::timestamptz - interval '20 hours')
-      group by s.id)
-    update suppliers s set reminded_at = ${now} from l where s.id = l.id and (s.reminded_at is null or s.reminded_at < ${now}::timestamptz - interval '20 hours')
-    returning s.name, s.contact_phone as phone, s.link_token_enc as link, l.n as count`);
-  for (const l of late) await sendNotice("remind", sellerId, l as unknown as Parameters<typeof sendNotice>[2]).catch((e) => console.error("송장 재촉 알림톡 실패", (e as Error).message));
-}
-
 /** 자동 발주: 믿고 맡긴 메일 공급처에 새 발주를 바로 보낸다. 메일이 실패하면 두 시간 동안 다음 실행 때마다 다시 보낸다. */
 async function mailAuto(sellerId: string, plan: PlanId) {
   if (!process.env.SMTP_URL || !hasFeature(plan, "autoOrder")) return;
@@ -553,23 +486,20 @@ async function mailAuto(sellerId: string, plan: PlanId) {
 }
 
 /**
- * 정한 시각이 된 공급처에 새 발주만 모아 보낸다(자동 발주 켬 + 믿고 맡긴 공급처). 메일 주소가 있으면 메일, 없으면 알림톡.
+ * 정한 시각이 된 공급처에 새 발주만 모아 메일로 보낸다(자동 발주 켬 + 믿고 맡긴 공급처 + 메일 주소).
  * 보내기 전에 시각을 먼저 찍어 정기 실행이 겹쳐도 한 번만 나가고, 실패하면 되돌려 다음 실행 때 다시 보낸다.
  */
 export async function sendScheduled(sellerId: string, plan: PlanId, now = new Date()) {
-  const mail = !!process.env.SMTP_URL, talk = alimtalkReady();
-  if ((!mail && !talk) || !hasFeature(plan, "autoOrder")) return 0;
+  if (!process.env.SMTP_URL || !hasFeature(plan, "autoOrder")) return 0;
   const due = await withSeller(sellerId, async (tx) => {
     const a = await automationOf(tx, sellerId);
     if (!a.auto_order) return [];
-    const sups = await tx`
-      select id, order_times, last_scheduled_at, contact_email from suppliers where trusted and mall_session_enc is null
-        and ((${mail} and contact_email is not null) or (${talk} and contact_email is null and contact_phone is not null)) for update`;
-    const out: { id: string; last: Date | null; mail: boolean }[] = [];
+    const sups = await tx`select id, order_times, last_scheduled_at from suppliers where trusted and contact_email is not null and mall_session_enc is null for update`;
+    const out: { id: string; last: Date | null }[] = [];
     for (const s of sups) {
       if (!dueSlot(s.order_times ?? a.order_times, a.skip_holidays, s.last_scheduled_at, now)) continue;
       await tx`update suppliers set last_scheduled_at = ${now} where id = ${s.id}`;
-      out.push({ id: s.id, last: s.last_scheduled_at, mail: !!s.contact_email });
+      out.push({ id: s.id, last: s.last_scheduled_at });
     }
     return out;
   });
@@ -577,8 +507,7 @@ export async function sendScheduled(sellerId: string, plan: PlanId, now = new Da
   for (const s of due) {
     const fresh = await withSeller(sellerId, (tx) => tx`select id from purchase_orders where supplier_id = ${s.id} and status = 'sent' and sheet_sent_at is null`);
     if (!fresh.length) continue;
-    const ids = fresh.map((r) => r.id as string);
-    try { mailed += await (s.mail ? mailSheet(sellerId, s.id, ids) : notifySupplier(sellerId, plan, s.id, ids)); }
+    try { mailed += await mailSheet(sellerId, s.id, fresh.map((r) => r.id)); }
     catch { await withSeller(sellerId, (tx) => tx`update suppliers set last_scheduled_at = ${s.last} where id = ${s.id}`); }
   }
   return mailed;
@@ -833,7 +762,6 @@ async function syncEach() {
     try { result[s.id] = await syncOrders(s.id, s.plan); } catch (e) { result[s.id] = (e as Error).message; }
     await syncMalls(s.id, s.plan).catch((e) => console.error("도매몰 동기화 실패", s.id, e));
     await sendScheduled(s.id, s.plan).catch((e) => console.error("시간 맞춘 발주 실패", s.id, e));
-    await autoNotices(s.id, s.plan).catch((e) => console.error("알림톡 실패", s.id, e));
     await sendDigest(s.id).catch((e) => console.error("알림 메일 실패", s.id, e));
   };
   const replies = pullReplies().catch((e) => console.error("답장 메일함을 열지 못함", (e as Error).message));
