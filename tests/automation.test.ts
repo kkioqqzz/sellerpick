@@ -18,7 +18,7 @@ const { balance } = await import("@/lib/credits");
 const { SIGNUP_BONUS_CREDITS } = await import("@/lib/plans");
 
 afterAll(() => sql.end());
-const base = { priceKrw: 12900, stock: 5, images: [], sourceText: "" };
+const base = { priceKrw: 12900, images: [], sourceText: "" };
 
 async function setup(email: string, cost = 7000) {
   const s = await signUp(email, "pw-12345678", "셀러");

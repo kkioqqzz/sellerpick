@@ -36,7 +36,7 @@ async function setup(email: string, specs: string[], code = "57617732", plan = "
   const s = await signUp(email, "pw-12345678", "한빛몰");
   await sql`update sellers set plan = ${plan} where id = ${s}`;
   const sup = await createSupplier(s, { name: "도매몰", connectType: "api", email: null, memo: "" });
-  const productId = await createManual(s, { title: "컵", priceKrw: 9000, costKrw: 5000, stock: 5, images: [], sourceText: "", supplierId: sup, supplierCode: code });
+  const productId = await createManual(s, { title: "컵", priceKrw: 9000, costKrw: 5000, images: [], sourceText: "", supplierId: sup, supplierCode: code });
   for (const [i, spec] of specs.entries()) await withSeller(s, (tx) => insertOrder(tx, s, "file", {
     parentOrderSn: `F${i}`, orderSn: `F${i}`, goodsId: null, skuId: null, productId, goodsName: "컵", spec, quantity: 2, isTest: false, ref: { mall: "기타" },
     recipient: { name: "김|고객", phone: "01012345678", postCode: "06236", address: "서울 강남구 테헤란로 123 4층", memo: "문 앞" },
@@ -191,7 +191,7 @@ it("도매꾹: 팔지 않거나 값이 오른 상품은 직접 눌러도 사지 
   // 공급가를 고치면 기다리던 발주도 새 값으로 맞춰져 바로 나간다
   Object.assign(item, { basis: { status: "판매중" }, qty: { inventory: 3 } });
   const [p] = await sql`select id from products where seller_id = ${s}`;
-  await updateProduct(s, p.id, { title: "컵", priceKrw: 9000, costKrw: 5500, stock: 5, images: [], sourceText: "", supplierId: sup });
+  await updateProduct(s, p.id, { title: "컵", priceKrw: 9000, costKrw: 5500, images: [], sourceText: "", supplierId: sup });
   expect((await po("F0")).cost_krw).toBe(11000);
   expect((await placeMallOrders(s, sup)).placed).toBe(1);
   expect(await alert()).toBeNull();

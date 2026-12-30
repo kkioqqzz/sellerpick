@@ -70,7 +70,7 @@ async function liveMarkets(sellerId: string): Promise<MarketCreds[]> {
   }).filter((m): m is MarketCreds => !!m);
 }
 
-/** 주문을 넣는다. 상품은 직접 준 것 → 테무 상품번호 → 셀러가 이어 둔 판매처 상품번호 순으로 찾는다. */
+/** 주문을 넣는다. 상품은 직접 준 것 → 셀러가 이어 둔 판매처 상품번호 순으로 찾는다. */
 export async function insertOrder(tx: Tx, sellerId: string, platform: Platform, o: Omit<MarketOrderLine, "shipBy" | "ref" | "orderedAt"> & {
   productId: string | null; isTest: boolean; orderedAt?: Date; shipBy?: Date | null; ref?: MarketOrderLine["ref"];
 }) {
@@ -79,7 +79,6 @@ export async function insertOrder(tx: Tx, sellerId: string, platform: Platform, 
       goods_name, spec, quantity, recipient_enc, recipient_masked, is_test, ordered_at, ship_by, market_ref, sale_krw, fee_krw)
     values (${sellerId}, ${platform}, ${o.parentOrderSn}, ${o.orderSn}, ${o.goodsId}, ${o.skuId},
       coalesce(${o.productId}::uuid,
-        (select id from products where ${platform} = 'temu' and temu_goods_id = ${o.goodsId} limit 1),
         (select product_id from product_links where platform = ${platform} and market_goods_id = ${o.goodsId})),
       ${o.goodsName}, ${o.spec}, ${o.quantity}, ${encrypt(JSON.stringify(o.recipient))}, ${maskRecipient(o.recipient)},
       ${o.isTest}, ${o.orderedAt ?? new Date()}, ${o.shipBy ?? null}, ${tx.json(o.ref ?? {})}, ${o.saleKrw ?? null}, ${o.feeKrw ?? null})
@@ -88,7 +87,7 @@ export async function insertOrder(tx: Tx, sellerId: string, platform: Platform, 
 }
 
 /**
- * 판매처 상품을 셀러픽 상품에 잇는다(쿠팡·네이버 상품은 셀러픽 밖에서 올린 것이라 공급사를 모름).
+ * 판매처 상품을 셀러픽 상품에 잇는다(판매처 상품은 셀러가 판매처에서 직접 올린 것이라 공급사를 모름).
  * 같은 판매처 상품의 다른 새 주문에도 바로 붙이고, 다음 주문부터는 자동으로 붙는다.
  */
 export async function linkOrderProduct(sellerId: string, orderId: string, productId: string) {
@@ -233,11 +232,11 @@ export const clearAlert = (sellerId: string, poId: string) => withSeller(sellerI
 /** 연결 전에도 흐름을 끝까지 볼 수 있게 가짜 주문을 만든다. 송장도 테무로 보내지 않는다. */
 export async function createTestOrder(sellerId: string, plan: PlanId = "free") {
   await withSeller(sellerId, async (tx) => {
-    const [p] = await tx`select id, title, detail, temu_goods_id from products order by (supplier_id is null), created_at desc limit 1`;
-    if (!p) throw new Error("상품을 먼저 하나 등록해 주세요");
+    const [p] = await tx`select id, title, detail from products order by (supplier_id is null), created_at desc limit 1`;
+    if (!p) throw new Error("상품을 먼저 하나 넣어 주세요");
     const n = Date.now().toString().slice(-8);
     await insertOrder(tx, sellerId, "temu", {
-      parentOrderSn: `TEST-PO-${n}`, orderSn: `TEST-${n}`, goodsId: p.temu_goods_id, skuId: null, productId: p.id,
+      parentOrderSn: `TEST-PO-${n}`, orderSn: `TEST-${n}`, goodsId: null, skuId: null, productId: p.id,
       goodsName: p.detail?.goodsName ?? p.title, spec: "기본", quantity: 1, isTest: true,
       recipient: { name: "김테스트", phone: "010-1234-5678", postCode: "06236", address: "서울 강남구 테헤란로 123 4층" },
     });

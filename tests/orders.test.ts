@@ -10,7 +10,7 @@ const { applyTrackingFile, approveOrders, createTestOrder, runAutoOrder, listOrd
 const { buildSheet, encodeCp949, readBook, readTable } = await import("@/lib/order-sheet");
 const { maskName, maskPhone } = await import("@/lib/mask");
 
-const base = { priceKrw: 12900, costKrw: 7000, stock: 5, images: [], sourceText: "" };
+const base = { priceKrw: 12900, costKrw: 7000, images: [], sourceText: "" };
 afterAll(() => sql.end());
 
 async function sellerWithOrder(email: string) {

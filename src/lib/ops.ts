@@ -69,14 +69,11 @@ export async function deleteAccount(sellerId: string, password: string) {
   });
 }
 
-/** 일하다 서버가 꺼져 30분 넘게 멈춘 것을 푼다: 받은 크레딧은 돌려주고, '올리는 중'인 상품은 다시 누를 수 있게 한다. */
+/** 일하다 서버가 꺼져 30분 넘게 멈춘 것을 푼다: 받은 크레딧은 돌려준다. */
 export async function releaseStuck() {
   await sql`
     with r as (update credit_ledger set unfinished = false where unfinished and created_at < now() - interval '30 minutes' returning seller_id, delta, reason, ref_id)
     insert into credit_ledger (seller_id, delta, reason, ref_id, kind) select seller_id, -delta, reason || ' 중단 환불', ref_id, 'refund' from r`;
-  await sql`
-    update products set status = 'upload_failed', temu_error = '올리다가 끊겼어요. 테무에 이미 올라갔는지 확인한 뒤 다시 올려 주세요', updated_at = now()
-    where status = 'uploading' and updated_at < now() - interval '30 minutes'`;
 }
 
 /** 매일 한 번 돌리는 정리. 셀러 경계를 넘으므로 정기 실행 주소에서만 부른다. */

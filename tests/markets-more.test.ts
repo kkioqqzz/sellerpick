@@ -46,7 +46,7 @@ async function seller(email: string, plan = "standard", supplier: { connectType:
   const s = await signUp(email, "pw-12345678", "M");
   await sql`update sellers set plan = ${plan} where id = ${s}`;
   const sup = await createSupplier(s, { name: "한빛", memo: "", ...supplier });
-  const pid = await createManual(s, { title: "텀블러", priceKrw: 12900, costKrw: 7000, stock: 5, images: [], sourceText: "", supplierId: sup });
+  const pid = await createManual(s, { title: "텀블러", priceKrw: 12900, costKrw: 7000, images: [], sourceText: "", supplierId: sup });
   return { s, sup, pid };
 }
 

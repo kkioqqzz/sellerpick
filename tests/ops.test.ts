@@ -66,7 +66,7 @@ describe("발송 기한", () => {
   it("기한은 주문 시각 + 발송 소요일, 공급사가 보내면 표시하지 않는다", async () => {
     const s = await signUp("ops-due@test.kr", "pw-12345678", "D");
     const sup = await createSupplier(s, { name: "공급", connectType: "link", email: null, memo: "" });
-    await createManual(s, { title: "컵", priceKrw: 9000, costKrw: 4000, stock: 1, images: [], sourceText: "", supplierId: sup });
+    await createManual(s, { title: "컵", priceKrw: 9000, costKrw: 4000, images: [], sourceText: "", supplierId: sup });
     await createTestOrder(s);
     const [o] = await listOrders(s);
     expect(+o.ship_by - +o.ordered_at).toBe(2 * 864e5);
@@ -112,7 +112,7 @@ describe("탈퇴", () => {
 describe("정리 작업", () => {
   it("끝난 지 90일 넘은 주문의 받는 분 정보만 지운다", async () => {
     const s = await signUp("ops-pii@test.kr", "pw-12345678", "I");
-    await createManual(s, { title: "펜", priceKrw: 1000, costKrw: 500, stock: 1, images: [], sourceText: "", supplierId: null });
+    await createManual(s, { title: "펜", priceKrw: 1000, costKrw: 500, images: [], sourceText: "", supplierId: null });
     await createTestOrder(s);
     await createTestOrder(s).catch(() => {}); // 같은 밀리초면 번호가 겹칠 수 있음
     const orders = await listOrders(s);

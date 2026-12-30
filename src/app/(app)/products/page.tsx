@@ -10,7 +10,7 @@ export default async function Products({ searchParams }: { searchParams: Search 
   return (
     <>
       <Top title="상세페이지" />
-      <p className="sub" style={{ marginBottom: 12 }}>공급사 상품 주소 하나면 기획부터 디자인까지 만들어 테무에 올려요.</p>
+      <p className="sub" style={{ marginBottom: 12 }}>공급사 상품 주소 하나면 기획부터 디자인까지 만들어 드려요.</p>
       <Flash searchParams={searchParams} />
       <form className="card" action={importAction}>
         <h2>공급사 상품 가져오기</h2>

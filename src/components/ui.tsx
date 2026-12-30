@@ -7,10 +7,7 @@ export const won = (n: number | null | undefined) => (n == null ? "-" : `${n.toL
 
 const STATUS: Record<Product["status"], [string, string]> = {
   draft: ["", "상세페이지 전"],
-  generated: ["blue", "업로드 대기"],
-  uploading: ["blue", "올리는 중"],
-  uploaded: ["green", "테무 등록됨"],
-  upload_failed: ["red", "업로드 실패"],
+  generated: ["blue", "상세페이지 완성"],
 };
 
 export function StatusDot({ status }: { status: Product["status"] }) {

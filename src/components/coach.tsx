@@ -11,7 +11,7 @@ const STEPS: [selector: string, title: string, text: string][] = [
   [".dash .next", "할 일만 모아 둬요", "발송 기한, 발주서, 고객 문의처럼 셀러님이 할 일만 타일로 떠요. 버튼을 누르면 그 자리에서 끝나요."],
   ['.tabs a[href="/orders"]', "주문은 공급처별 발주서로", "새 주문은 공급처별로 묶여요. 파일을 받거나 메일로 보내고, 송장 파일을 올리면 판매처까지 등록돼요."],
   ['.tabs a[href="/cs"]', "고객 문의는 AI가 먼저", "AI가 상담 정보로 먼저 답하고, 모르는 질문만 셀러님께 넘겨요."],
-  ['.tabs a[href="/products"]', "상세페이지는 링크 하나로", "공급처 상품 링크나 사진을 넣으면 상세페이지 1·2·3안을 만들어 테무에 올려요."],
+  ['.tabs a[href="/products"]', "상세페이지는 링크 하나로", "공급처 상품 링크나 사진을 넣으면 상세페이지 1·2·3안을 만들어요. 이미지로 받아 판매처에 쓰세요."],
   ['.tabs a[href="/more"]', "연결과 크레딧은 더보기에", "판매처 API 키, 공급처 발주서 양식, 크레딧과 요금제는 여기 있어요."],
 ];
 const seen = () => { try { return localStorage.getItem(KEY) === "1"; } catch { return true; } };

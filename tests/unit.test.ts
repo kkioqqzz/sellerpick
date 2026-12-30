@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { sign, buildV3Add } from "@/lib/temu";
+import { sign } from "@/lib/temu";
 import { parseProductHtml } from "@/lib/import-product";
 import { isPublicAddress } from "@/lib/safe-fetch";
 import { decrypt, encrypt, hashPassword, verifyPassword } from "@/lib/crypto";
@@ -10,16 +10,6 @@ describe("temu sign", () => {
     const params = { type: "a.b", app_key: "k", list: [{ x: 1 }], timestamp: 5 };
     const expected = crypto.createHash("md5").update('S' + 'app_keyk' + 'list[{"x":1}]' + 'timestamp5' + 'typea.b' + 'S').digest("hex").toUpperCase();
     expect(sign(params, "S")).toBe(expected);
-  });
-
-  it("builds a v3 add body within Temu limits", () => {
-    const body = buildV3Add({
-      externalGoodsId: "p1", goodsName: "x".repeat(600), goodsDesc: "d", bulletPoints: ["1", "2", "3", "4", "5", "6"],
-      images: [], priceKrw: 12900, stock: 7, shipmentLimitDay: 2,
-    }, ["i1", "i2", "i3"]);
-    expect(body.goodsBasic.goodsName).toHaveLength(500);
-    expect(body.goodsBasic.bulletPoints).toHaveLength(5);
-    expect(body.skuList[0].price.basePrice).toEqual({ amount: "12900", currency: "KRW" });
   });
 });
 

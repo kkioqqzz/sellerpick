@@ -24,7 +24,7 @@ export default async function NewProduct({ searchParams }: { searchParams: Searc
         <input id="doc" name="doc" type="file" accept=".hwp,.txt,text/plain" />
         <div className="grid2">
           <div><label htmlFor="ptitle">상품명 (안 적어도 돼요)</label><input id="ptitle" name="title" maxLength={300} /></div>
-          <div><label htmlFor="pprice">테무 판매가 (원)</label><input id="pprice" name="price" inputMode="numeric" /></div>
+          <div><label htmlFor="pprice">판매가 (원)</label><input id="pprice" name="price" inputMode="numeric" /></div>
         </div>
         <div className="actions"><button className="btn primary block">상세페이지 만들기 · 크레딧 {CREDIT_COST.detailPage}</button></div>
       </form>

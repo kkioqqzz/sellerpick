@@ -1,5 +1,4 @@
 import { sql, withSeller, type Tx } from "./db";
-import { decrypt } from "./crypto";
 import { grant, monthlyTopUp, spend, settle } from "./credits";
 import { SHOT_PLACES, addConcept, cleanPhotoIndexes, generateDetailPage, placeShot, referenceConcept, reviseDetailPage, type Detail } from "./detail-page";
 import { publicUrl, savePhotos, toJpeg } from "./photos";
@@ -8,14 +7,12 @@ import { requestShot, waitShot } from "./staging";
 import { importFromUrl, isDomeggook } from "./import-product";
 import { draftFromMall } from "./wholesale";
 import { CREDIT_COST, hasFeature, type PlanId } from "./plans";
-import { appCreds, uploadListing } from "./temu";
 import { rewardInviter } from "./invites";
 
 export type Product = {
   id: string; supplier_id: string | null; supplier_code: string; title: string; source_url: string | null; price_krw: number | null; cost_krw: number | null;
-  stock: number; images: string[]; source_text: string; pitch: string; detail: Detail | null; revisions: number; mall_alert: string | null;
-  status: "draft" | "generated" | "uploading" | "uploaded" | "upload_failed";
-  temu_goods_id: string | null; temu_error: string | null; created_at: Date; updated_at: Date;
+  images: string[]; source_text: string; pitch: string; detail: Detail | null; revisions: number; mall_alert: string | null;
+  status: "draft" | "generated"; created_at: Date; updated_at: Date;
 };
 
 export const listProducts = (sellerId: string) =>
@@ -40,7 +37,7 @@ export async function createFromUrl(sellerId: string, url: string): Promise<stri
 }
 
 export type ProductFields = {
-  title: string; priceKrw: number | null; costKrw: number | null; stock: number; images: string[]; sourceText: string;
+  title: string; priceKrw: number | null; costKrw: number | null; images: string[]; sourceText: string;
   pitch?: string; supplierId?: string | null; supplierCode?: string;
 };
 
@@ -50,8 +47,8 @@ const ownSupplier = (tx: Tx, id: string | null | undefined) => tx`(select id fro
 export async function createManual(sellerId: string, f: ProductFields): Promise<string> {
   return withSeller(sellerId, async (tx) => {
     const [p] = await tx`
-      insert into products (seller_id, title, price_krw, cost_krw, stock, images, source_text, pitch, supplier_id, supplier_code)
-      values (${sellerId}, ${f.title}, ${f.priceKrw}, ${f.costKrw}, ${f.stock}, ${tx.json(f.images)}, ${f.sourceText}, ${f.pitch ?? ""},
+      insert into products (seller_id, title, price_krw, cost_krw, images, source_text, pitch, supplier_id, supplier_code)
+      values (${sellerId}, ${f.title}, ${f.priceKrw}, ${f.costKrw}, ${tx.json(f.images)}, ${f.sourceText}, ${f.pitch ?? ""},
         ${ownSupplier(tx, f.supplierId)}, ${f.supplierCode ?? ""})
       returning id`;
     return p.id;
@@ -61,11 +58,11 @@ export async function createManual(sellerId: string, f: ProductFields): Promise<
 export async function updateProduct(sellerId: string, id: string, f: ProductFields, detail?: Detail | null) {
   await withSeller(sellerId, async (tx) => {
     const r = await tx`
-    update products set title = ${f.title}, price_krw = ${f.priceKrw}, cost_krw = ${f.costKrw}, stock = ${f.stock},
+    update products set title = ${f.title}, price_krw = ${f.priceKrw}, cost_krw = ${f.costKrw},
       images = ${tx.json(f.images)}, source_text = ${f.sourceText}, pitch = ${f.pitch ?? ""}, supplier_id = ${ownSupplier(tx, f.supplierId)},
       supplier_code = coalesce(${f.supplierCode ?? null}, supplier_code), detail = coalesce(${detail ? tx.json(detail) : null}::jsonb, detail), updated_at = now(),
       mall_alert = null, mall_checked_at = null -- 고쳤으니 도매몰 값을 다시 견준다
-    where id = ${id} and status <> 'uploading'`;
+    where id = ${id}`;
     // 아직 공급처로 안 나간 발주도 새 공급가로 맞춘다.
     if (r.count) await tx`
       update purchase_orders po set cost_krw = ${f.costKrw ?? 0} * o.quantity + po.ship_krw from orders o
@@ -142,7 +139,7 @@ export async function generateDetail(sellerId: string, plan: PlanId, id: string)
     await withSeller(sellerId, async (tx) => {
       await tx`
         update products set detail = ${tx.json(detail)}, revisions = 0,
-          status = case when status in ('draft', 'upload_failed') then 'generated' else status end, updated_at = now()
+          status = 'generated', updated_at = now()
         where id = ${id}`;
       await settle(tx, paid);
     });
@@ -163,7 +160,7 @@ export async function reviseDetail(sellerId: string, id: string, instruction: st
   const p = await withSeller(sellerId, async (tx) => {
     const [row] = await tx<Product[]>`
       update products set revisions = revisions + 1
-      where id = ${id} and detail is not null and revisions < ${MAX_REVISIONS} and status <> 'uploading' returning *`;
+      where id = ${id} and detail is not null and revisions < ${MAX_REVISIONS} returning *`;
     return row;
   });
   if (!p) throw new Error(`이 상품은 더 고칠 수 없어요 (말로 고치기는 상품당 ${MAX_REVISIONS}번, 다시 만들면 새로 시작해요)`);
@@ -181,7 +178,7 @@ export async function referenceDetail(sellerId: string, id: string, photo: Buffe
   const ref = await toJpeg(photo);
   const p = await withSeller(sellerId, async (tx) => (await tx<Product[]>`
     update products set revisions = revisions + 1
-    where id = ${id} and detail is not null and revisions < ${MAX_REVISIONS} and status <> 'uploading' returning *`)[0]);
+    where id = ${id} and detail is not null and revisions < ${MAX_REVISIONS} returning *`)[0]);
   if (!p) throw new Error(`이 상품은 더 고칠 수 없어요 (말로 고치기·레퍼런스 안은 상품당 ${MAX_REVISIONS}번)`);
   try {
     const c = await referenceConcept(input(p), p.detail!, ref);
@@ -195,48 +192,11 @@ export async function referenceDetail(sellerId: string, id: string, photo: Buffe
 /** 색조합·섹션 순서·글자 고치기처럼 AI 없이 상세페이지를 바꾼다. */
 export async function changeDetail(sellerId: string, id: string, fn: (d: Detail) => Detail) {
   await withSeller(sellerId, async (tx) => {
-    const [row] = await tx<Product[]>`select detail from products where id = ${id} and status <> 'uploading' for update`;
+    const [row] = await tx<Product[]>`select detail from products where id = ${id} for update`;
     if (!row?.detail) throw new Error("상세페이지를 먼저 만들어 주세요");
     await tx`update products set detail = ${tx.json(fn(row.detail))}, updated_at = now() where id = ${id}`;
   });
 }
-
-/** 테무 등록. 'uploading'으로 먼저 바꿔서 같은 상품이 동시에 두 번 올라가지 않게 한다. */
-export async function uploadToTemu(sellerId: string, id: string): Promise<{ test: boolean }> {
-  const claimed = await withSeller(sellerId, async (tx) => {
-    const [p] = await tx<Product[]>`
-      update products set status = 'uploading', temu_error = null, updated_at = now()
-      where id = ${id} and status in ('generated', 'upload_failed') and detail is not null
-      returning *`;
-    const [conn] = await tx`select * from store_connections where seller_id = ${sellerId} and platform = 'temu'`;
-    return p ? { p, conn } : null;
-  });
-  if (!claimed) throw new Error("상세페이지를 만든 상품만 올릴 수 있어요 (이미 올렸거나 올리는 중일 수 있어요)");
-  const { p, conn } = claimed;
-  const creds = conn && !conn.test_mode && conn.access_token_enc ? appCreds(decrypt(conn.access_token_enc)) : null;
-  if (conn && !conn.test_mode && !creds) {
-    await markFailed(sellerId, id, "테무 앱 키가 서버에 설정되지 않았어요");
-    throw new Error("테무 앱 키가 서버에 설정되지 않았어요");
-  }
-  try {
-    const d = p.detail!;
-    const r = await uploadListing(creds, {
-      externalGoodsId: p.id, goodsName: d.goodsName, goodsDesc: d.description, bulletPoints: d.bulletPoints,
-      images: p.images.map(publicUrl), priceKrw: p.price_krw ?? 0, stock: p.stock,
-      shipmentLimitDay: conn?.shipment_limit_day ?? 2, costTemplate: conn?.cost_template_id,
-    });
-    await withSeller(sellerId, (tx) => tx`
-      update products set status = 'uploaded', temu_goods_id = ${r.goodsId}, updated_at = now() where id = ${id}`);
-    return { test: r.test };
-  } catch (e) {
-    await markFailed(sellerId, id, (e as Error).message);
-    throw e;
-  }
-}
-
-const markFailed = (sellerId: string, id: string, msg: string) =>
-  withSeller(sellerId, (tx) => tx`
-    update products set status = 'upload_failed', temu_error = ${msg.slice(0, 500)}, updated_at = now() where id = ${id}`);
 
 export const sellerPlan = async (sellerId: string) =>
   ((await sql`select case when plan_until < now() then 'free' else plan end as plan from sellers where id = ${sellerId}`)[0]?.plan ?? "free") as PlanId;

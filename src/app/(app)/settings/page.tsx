@@ -33,11 +33,10 @@ export default async function Settings({ searchParams }: { searchParams: Search 
         <label htmlFor="accessToken">액세스 토큰 {conn?.access_token_enc && "(바꿀 때만 입력)"}</label>
         <input id="accessToken" name="accessToken" type="password" autoComplete="off" />
         <div className="grid2">
-          <div><label htmlFor="costTemplate">배송비 템플릿 ID</label><input id="costTemplate" name="costTemplate" defaultValue={conn?.cost_template_id ?? ""} placeholder="LFT-..." /></div>
           <div><label htmlFor="shipmentLimitDay">발송 소요일</label><input id="shipmentLimitDay" name="shipmentLimitDay" inputMode="numeric" defaultValue={conn?.shipment_limit_day ?? 2} /></div>
         </div>
         <label className="switch-card" style={{ marginTop: 20 }}>
-          <span className="t"><b>테스트 모드</b><small>켜 두면 실제 테무에는 올리지 않고 흐름만 확인해요</small></span>
+          <span className="t"><b>테스트 모드</b><small>켜 두면 테무 주문을 가져오거나 송장을 보내지 않아요</small></span>
           <Toggle name="testMode" label="테스트 모드" defaultChecked={testMode} />
         </label>
         <button className="btn primary block" style={{ marginTop: 20 }}>저장</button>

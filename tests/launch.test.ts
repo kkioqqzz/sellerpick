@@ -26,7 +26,7 @@ async function shop(email: string) {
   const s = await signUp(email, "pw-12345678", "L");
   await sql`update sellers set plan = 'standard' where id = ${s}`;
   const sup = await createSupplier(s, { name: "공급", connectType: "link", email: null, memo: "" });
-  const pid = await createManual(s, { title: "컵", priceKrw: 10000, costKrw: 4000, stock: 1, images: [], sourceText: "", supplierId: sup });
+  const pid = await createManual(s, { title: "컵", priceKrw: 10000, costKrw: 4000, images: [], sourceText: "", supplierId: sup });
   const add = (parent: string, sn: string, extra: object = {}) => withSeller(s, (tx) => O.insertOrder(tx, s, "file", {
     parentOrderSn: parent, orderSn: sn, goodsId: null, skuId: null, goodsName: "컵", spec: "", quantity: 1, isTest: false, productId: pid, ref: { mall: "롯데온" }, recipient, ...extra }));
   const row = async (sn: string) => (await O.listOrders(s)).find((o) => o.temu_order_sn === sn)!;

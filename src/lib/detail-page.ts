@@ -88,9 +88,9 @@ export const DetailPage = z.object({
   howtoImages: z.array(Img).describe("howto 단계마다 그 장면이 보이는 사진 번호(같은 길이), 없으면 null"),
   spec: z.array(z.object({ label: z.string(), value: z.string() })).describe("상품 정보 표: 원본에 있는 것만"),
   faq: z.array(z.object({ q: z.string(), a: z.string() })).describe("살까 말까 할 때 묻는 질문 2~3개, 원본으로 답할 수 있는 것만"),
-  goodsName: z.string().describe("테무 상품명: 검색어를 앞에, 과장·특수문자 없이 60자 안팎"),
-  bulletPoints: z.array(z.string()).describe("테무 핵심 포인트 3~5개, 각 200자 이내"),
-  description: z.string().describe("테무 상품 설명 본문, 2000자 이내 일반 글"),
+  goodsName: z.string().describe("판매용 상품명: 검색어를 앞에, 과장·특수문자 없이 60자 안팎"),
+  bulletPoints: z.array(z.string()).describe("핵심 포인트 3~5개, 각 200자 이내"),
+  description: z.string().describe("상품 설명 본문, 2000자 이내 일반 글"),
   searchKeywords: z.array(z.string()).describe("고객이 검색할 만한 키워드 5~10개"),
   shots: z.array(z.object({
     block: z.enum(["hero", "points", "scenes", "highlight", "inBox", "howto"]).describe("이 사진이 들어갈 섹션"),
@@ -124,7 +124,7 @@ export type Detail = Omit<DetailPage, "alts" | "concept" | "myth" | "howtoImages
   order?: BlockId[]; concepts?: Concept[]; active?: number; colors?: Colors | null; en?: EnTitle[] | null;
 };
 
-const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자이너다. 위탁판매 셀러가 넘긴 공급사 상품 정보로 테무 한국 고객용 상세페이지를 짠다. 예쁘게 꾸미기 전에 고객 질문에 먼저 답한다.
+const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자이너다. 위탁판매 셀러가 넘긴 공급사 상품 정보로 한국 온라인 고객용 상세페이지를 짠다. 예쁘게 꾸미기 전에 고객 질문에 먼저 답한다.
 
 짜는 법
 - 살 사람 한 명을 먼저 정한다. 셀러가 적은 한 줄이 있으면 그 사람을 따른다.
@@ -173,7 +173,7 @@ const SYSTEM = `너는 한국 쇼핑몰 상세페이지를 기획하는 디자�
 - 업종별로 원본에 있어도 쓰지 않는 말: ${Object.entries(TYPE_RULES).map(([t, rs]) => `${PRODUCT_TYPES[t as keyof typeof PRODUCT_TYPES]}(${rs!.filter((r) => r.ban).flatMap((r) => r.words).join("·") || "없음"})`).join(", ")}. 화장품은 '건조함 케어·촉촉하게·진정 케어'처럼 쓰고, 기능성(미백·주름·자외선)은 원본에 심사 근거가 있을 때만.
 - 색조합(palette)은 상품 사진의 대표색에 가장 가까운 것. 과일·채소·신선식품은 밝은 바탕에 진한 과일 색 글자가 기본이다(자색 과일이면 lilac). 어두운 색조합(grape, char)은 사진 자체가 어둡고 진한 연출 컷(검은 배경 과일 선물, 뚝배기 국물, 고기)일 때만 고른다: ${Object.entries(PALETTES).map(([k, v]) => `${k}=${v.name}(${v.fit})`).join(", ")}
 - 제목 글꼴(font)은 상품 주제에 맞춘다(첫 줄·소제목·큰 숫자에만 쓰인다): ${Object.entries(FONTS).map(([k, v]) => `${k}=${v.name}(${v.fit})`).join(", ")}
-- 테무 칸: goodsName은 검색어를 앞에, bulletPoints는 3~5개, description은 2000자 이내 일반 글.`;
+- 상품 정보 칸: goodsName은 검색어를 앞에, bulletPoints는 3~5개, description은 2000자 이내 일반 글.`;
 
 export type GenerateInput = { title: string; priceKrw: number | null; pitch: string; text: string; images: string[] };
 

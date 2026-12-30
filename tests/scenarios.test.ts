@@ -33,7 +33,7 @@ async function shop(email: string, opts: { plan?: string; email?: string | null;
   const s = await signUp(email, "pw-12345678", "S");
   await sql`update sellers set plan = ${opts.plan ?? "standard"} where id = ${s}`;
   const sup = await createSupplier(s, { name: "공급", connectType: opts.email ? "email" : "link", email: opts.email ?? null, memo: "" });
-  const pid = await createManual(s, { title: "컵", priceKrw: 10000, costKrw: 4000, stock: 1, images: [], sourceText: "", supplierId: sup });
+  const pid = await createManual(s, { title: "컵", priceKrw: 10000, costKrw: 4000, images: [], sourceText: "", supplierId: sup });
   if (opts.auto) {
     await saveAutomation(s, "pro", { auto_order: true, auto_pay: false, pay_per_order_limit_krw: 0, pay_daily_limit_krw: 0 });
     await sql`update suppliers set trusted = true where id = ${sup}`;
@@ -72,6 +72,17 @@ const box = (id: number, items: any[], extra = {}) => ({
 const CP = { platform: "coupang", creds: { vendorId: "A1", accessKey: "a", secretKey: "b" } };
 
 describe("쿠팡", () => {
+  it("테무: 상품을 한 번 이으면 같은 상품의 다음 주문부터 공급처를 스스로 찾는다", async () => {
+    const { s, pid, add, row } = await shop("sc-temu-link@test.kr");
+    const goods = { goodsId: "601099512345678", productId: null, ref: {} };
+    await add("T1", goods, "temu");
+    expect([(await row("T1")).product_id, (await row("T1")).status]).toEqual([null, "new"]); // 처음엔 공급처 미정으로 남아 보인다
+    await O.linkOrderProduct(s, (await row("T1")).id, pid);
+    await add("T2", goods, "temu");
+    await O.runAutoOrder(s, "standard");
+    expect([(await row("T1")).po_status, (await row("T2")).po_status, (await row("T2")).product_id]).toEqual(["sent", "sent", pid]);
+  });
+
   it("한 주문이 통째로 취소돼도 다른 주문의 취소·수집은 계속되고, 상품을 이으면 저절로 발주된다", async () => {
     const { s, pid, row } = await shop("sc-cp1@test.kr", CP);
     const st = { boxes: [box(1, [item(1)]), box(2, [item(1)]), box(3, [item(1)])], gone: new Set<number>() };

@@ -36,7 +36,7 @@ import {
 } from "@/lib/orders";
 import {
   changeDetail, createFromPhotos, createFromUrl, createManual, generateDetail, getProduct, makeShots, referenceDetail, reviseDetail, savePitch, updateProduct,
-  uploadToTemu, type ProductFields,
+  type ProductFields,
 } from "@/lib/products";
 
 const lines = (f: FormData, k: string) => str(f, k).split("\n").map((s) => s.trim()).filter(Boolean);
@@ -121,7 +121,7 @@ function productFields(f: FormData): ProductFields {
   if (!title) throw new Error("상품명을 적어 주세요");
   const images = lines(f, "images").filter((u) => /^https?:\/\//.test(u) || isPhotoPath(u)).slice(0, 20);
   return {
-    title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), stock: int(f, "stock") ?? 0, images,
+    title, priceKrw: int(f, "price"), costKrw: int(f, "cost"), images,
     sourceText: str(f, "sourceText").slice(0, 5000), pitch: str(f, "pitch").slice(0, 200), supplierId: str(f, "supplierId") || null,
     supplierCode: f.has("supplierCode") ? str(f, "supplierCode").slice(0, 60) : undefined,
   };
@@ -283,14 +283,6 @@ export async function editTextAction(id: string, path: string, value: string): P
   }
 }
 
-export async function uploadAction(id: string) {
-  const s = await requireSeller();
-  await attempt(`/products/${id}`, async () => {
-    const r = await uploadToTemu(s.id, id);
-    return `/products/${id}?${r.test ? "uploadedTest" : "uploaded"}=1`;
-  });
-}
-
 export async function saveTemuAction(f: FormData) {
   const s = await requireSeller();
   await attempt("/settings", async () => {
@@ -299,14 +291,14 @@ export async function saveTemuAction(f: FormData) {
     const testMode = f.get("testMode") === "on";
     if (!testMode && !token) {
       const [existing] = await withSeller(s.id, (tx) => tx`select access_token_enc from store_connections where seller_id = ${s.id} and platform = 'temu'`);
-      if (!existing?.access_token_enc) throw new Error("실제로 올리려면 테무 액세스 토큰을 넣어 주세요");
+      if (!existing?.access_token_enc) throw new Error("실제로 연결하려면 테무 액세스 토큰을 넣어 주세요");
     }
     await withSeller(s.id, (tx) => tx`
-      insert into store_connections (seller_id, platform, access_token_enc, cost_template_id, shipment_limit_day, test_mode)
-      values (${s.id}, 'temu', ${token ? encrypt(token) : null}, ${str(f, "costTemplate") || null}, ${days}, ${testMode})
+      insert into store_connections (seller_id, platform, access_token_enc, shipment_limit_day, test_mode)
+      values (${s.id}, 'temu', ${token ? encrypt(token) : null}, ${days}, ${testMode})
       on conflict (seller_id, platform) do update set
         access_token_enc = coalesce(excluded.access_token_enc, store_connections.access_token_enc),
-        cost_template_id = excluded.cost_template_id, shipment_limit_day = excluded.shipment_limit_day,
+        shipment_limit_day = excluded.shipment_limit_day,
         test_mode = excluded.test_mode, updated_at = now()`);
     return "/settings?saved=1";
   });

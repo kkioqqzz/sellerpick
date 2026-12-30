@@ -49,15 +49,12 @@ export default async function Home({ searchParams }: { searchParams: Search }) {
   const soon = orders.filter((o) => shipUrgency(o) === "soon").length;
   const planDays = s.plan_until ? Math.ceil((new Date(s.plan_until).getTime() - Date.now()) / 864e5) : null;
   const count = (st: string) => products.filter((p) => p.status === st).length;
-  const failed = products.find((p) => p.status === "upload_failed");
-  const ready = products.find((p) => p.status === "generated");
   const draft = products.find((p) => p.status === "draft");
 
   type Task = { title: string; sub: string; href: string; cta: string; n?: number; bad?: boolean };
   const maybe: (Task | false | 0 | undefined | null)[] = [
     (late || soon) && { title: late ? "발송 기한 지난 주문" : "오늘 발송 마감", sub: late ? `${late}건이 발송 기한을 넘겼어요${soon ? `, 오늘 마감 ${soon}건` : ""}` : `${soon}건이 24시간 안에 발송돼야 해요`, href: "/orders", cta: "확인", bad: true },
     pushFailed && { title: "송장 다시 등록", sub: `판매처에 송장 등록이 안 된 주문 ${pushFailed}건`, href: "/orders", cta: "확인", bad: true },
-    failed && { title: "업로드 실패 확인", sub: failed.title, href: `/products/${failed.id}`, cta: "확인", bad: true },
     s.plan !== "free" && planDays != null && planDays <= 7 && { title: "요금제 연장", sub: `${PLANS[s.plan].name} 요금제가 ${planDays}일 남았어요. 끝나면 주문 수집이 멈춰요`, href: "/settings#plans", cta: "연장", bad: true },
     unsent && { title: "발주서 보내기", n: unsent, sub: sheets.filter((g) => g.fresh).map((g) => g.name).join(", "), href: "/orders", cta: "보내기" },
     newOrders && { title: "공급처 정하기", n: newOrders, sub: "아직 안 정해진 주문", href: "/orders", cta: "정하기" },
@@ -66,7 +63,6 @@ export default async function Home({ searchParams }: { searchParams: Search }) {
     payHolds.length && { title: "보류된 지급", n: payHolds.length, sub: payHolds[0].pay_hold_reason!,
       href: payHolds[0].supplier_id ? `/suppliers/${payHolds[0].supplier_id}` : "/orders", cta: "확인" },
     mallAlerts && { title: "도매 상품 바뀜", n: mallAlerts, sub: "품절이거나 공급가가 달라요", href: "/products", cta: "확인" },
-    ready && { title: "테무에 올리기", sub: `상세페이지 준비됨, ${ready.title}`, href: `/products/${ready.id}`, cta: "올리기" },
     draft && { title: "상세페이지 만들기", sub: draft.title, href: `/products/${draft.id}`, cta: "만들기" },
   ];
   const tasks = maybe.filter((x): x is Task => !!x);
@@ -120,7 +116,7 @@ export default async function Home({ searchParams }: { searchParams: Search }) {
 
         <div className="tiles">
           <Link className="tile" href="/credits"><small>크레딧</small><b className={`n ${credits < CREDIT_COST.detailPage ? "low" : ""}`}>{credits}</b><span className="s">상세페이지 {Math.floor(credits / CREDIT_COST.detailPage)}개분</span></Link>
-          <Link className="tile" href="/products"><small>테무에 올린 상품</small><b className="n">{count("uploaded")}개</b><span className="s">{count("generated") ? `올릴 준비 ${count("generated")}개` : `상세페이지 전 ${count("draft")}개`}</span></Link>
+          <Link className="tile" href="/products"><small>완성한 상세페이지</small><b className="n">{count("generated")}개</b><span className="s">만들기 전 {count("draft")}개</span></Link>
           <Link className="tile w rowt" href="/settings">
             <span className={`dot ${syncBad ? "red" : live ? "green" : ""}`} aria-hidden="true" />
             <span className="t">

@@ -34,7 +34,7 @@ async function sellerWith(email: string, platform: "coupang" | "naver", creds: o
   await withSeller(s, (tx) => tx`
     insert into store_connections (seller_id, platform, creds_enc, test_mode) values (${s}, ${platform}, ${encrypt(JSON.stringify(creds))}, false)`);
   const sup = await createSupplier(s, { name: "공급", connectType: "link", email: null, memo: "" });
-  const pid = await createManual(s, { title: "텀블러", priceKrw: 12900, costKrw: 7000, stock: 5, images: [], sourceText: "", supplierId: sup });
+  const pid = await createManual(s, { title: "텀블러", priceKrw: 12900, costKrw: 7000, images: [], sourceText: "", supplierId: sup });
   return { s, pid };
 }
 

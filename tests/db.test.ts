@@ -25,13 +25,13 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => {
 const { sql, withSeller } = await import("@/lib/db");
 const { signUp } = await import("@/lib/auth");
 const { balance } = await import("@/lib/credits");
-const { MAX_REVISIONS, changeDetail, createFromPhotos, createManual, generateDetail, getProduct, listProducts, makeShots, reviseDetail, uploadToTemu } =
+const { MAX_REVISIONS, changeDetail, createFromPhotos, createManual, generateDetail, getProduct, listProducts, makeShots, reviseDetail } =
   await import("@/lib/products");
 const { photoData } = await import("@/lib/photos");
 const { arrange, orderOf, setTextAt } = await import("@/lib/detail-design");
 const { generateDetailPage } = await import("@/lib/detail-page");
 
-const fields = { title: "텀블러", priceKrw: 12900, costKrw: 7000, stock: 5, images: ["https://a/1.jpg", "https://a/2.jpg", "https://a/3.jpg"], sourceText: "" };
+const fields = { title: "텀블러", priceKrw: 12900, costKrw: 7000, images: ["https://a/1.jpg", "https://a/2.jpg", "https://a/3.jpg"], sourceText: "" };
 
 afterAll(() => sql.end());
 
@@ -56,20 +56,18 @@ describe("셀러 데이터 분리", () => {
 });
 
 describe("크레딧과 상세페이지", () => {
-  it("만들다 서버가 꺼지면 크레딧을 한 번만 돌려주고, 멈춘 업로드를 푼다", async () => {
+  it("만들다 서버가 꺼지면 크레딧을 한 번만 돌려준다", async () => {
     const { releaseStuck } = await import("@/lib/ops");
     const { settle, spend } = await import("@/lib/credits");
     const s = await signUp("stuck@test.kr", "pw-cccc", "C"), pid = await createManual(s, fields);
     const now = () => withSeller(s, (tx) => balance(tx, s)), before = await now();
     const id = await withSeller(s, (tx) => spend(tx, s, 20, "상세페이지 생성", pid, true));
-    await sql`update products set status = 'uploading', updated_at = now() where id = ${pid}`;
     await releaseStuck();
-    expect([await now(), (await getProduct(s, pid))!.status]).toEqual([before - 20, "uploading"]); // 아직 하는 중일 수 있다
+    expect(await now()).toBe(before - 20); // 아직 하는 중일 수 있다
     await sql`update credit_ledger set created_at = now() - interval '31 minutes' where id = ${id}`;
-    await sql`update products set updated_at = now() - interval '31 minutes' where id = ${pid}`;
     await releaseStuck();
     await releaseStuck();
-    expect([await now(), (await getProduct(s, pid))!.status]).toEqual([before, "upload_failed"]);
+    expect(await now()).toBe(before);
     expect(await withSeller(s, (tx) => settle(tx, id))).toBe(false); // 늦게 끝나도 또 돌려주지 않는다
   });
 
@@ -123,21 +121,6 @@ describe("상세페이지 고치기", () => {
     // 다시 만들면 고친 횟수도 새로 시작
     await generateDetail(s, "free", pid);
     expect((await getProduct(s, pid))!.revisions).toBe(0);
-  });
-});
-
-describe("테무 등록", () => {
-  it("연결 전에는 테스트 모드로 올리고, 같은 상품을 두 번 올리지 않는다", async () => {
-    const s = await signUp("d@test.kr", "pw-dddd", "D");
-    const pid = await createManual(s, fields);
-    await expect(uploadToTemu(s, pid)).rejects.toThrow(/상세페이지를 만든 상품만/);
-    await generateDetail(s, "free", pid);
-
-    const results = await Promise.allSettled([uploadToTemu(s, pid), uploadToTemu(s, pid)]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    const p = (await getProduct(s, pid))!;
-    expect(p.status).toBe("uploaded");
-    expect(p.temu_goods_id).toMatch(/^TEST-/);
   });
 });
 

@@ -32,7 +32,7 @@ export default async function Cs({ searchParams }: { searchParams: Search }) {
         </form>
         {st.enabled ? (
           <div>
-            <label htmlFor="csLink" style={{ marginTop: 0 }}>고객 상담 링크 · 테무 상세페이지나 문자에 붙여 넣으세요</label>
+            <label htmlFor="csLink" style={{ marginTop: 0 }}>고객 상담 링크 · 상세페이지나 문자에 붙여 넣으세요</label>
             <input id="csLink" readOnly value={link} />
           </div>
         ) : !ready && (
