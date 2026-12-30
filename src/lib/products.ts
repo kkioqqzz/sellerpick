@@ -1,6 +1,6 @@
 import { sql, withSeller, type Tx } from "./db";
 import { decrypt } from "./crypto";
-import { grant, monthlyTopUp, spend } from "./credits";
+import { grant, monthlyTopUp, spend, settle } from "./credits";
 import { SHOT_PLACES, addConcept, cleanPhotoIndexes, generateDetailPage, placeShot, referenceConcept, reviseDetailPage, type Detail } from "./detail-page";
 import { publicUrl, savePhotos, toJpeg } from "./photos";
 import { safeFetch } from "./safe-fetch";
@@ -94,7 +94,7 @@ export async function createFromPhotos(sellerId: string, f: { photos: Buffer[]; 
  * AI가 계획한 연출 컷을 학스필드로 만들어 상품 사진 끝에 붙이고, 계획한 섹션 사진으로 건다.
  * 컷마다 크레딧을 먼저 받고, 못 만든 컷은 돌려준다. 셀러 사진(앞 3장)이 기준 사진이다.
  */
-// shortcut: 컷을 다 만들 때까지(최대 4분) 요청을 붙잡고 있음. 셀러가 많아지면 작업 큐로 옮긴다.
+// shortcut: 컷을 다 만들 때까지(최대 4분) 요청을 붙잡고 있음(중간에 꺼지면 releaseStuck 이 크레딧을 돌려준다). 셀러가 많아지면 작업 큐로 옮긴다.
 export async function makeShots(sellerId: string, plan: PlanId, id: string): Promise<{ made: number; failed: number }> {
   if (!hasFeature(plan, "detailPage")) throw new Error("요금제에서 상세페이지 기능이 꺼져 있어요");
   const p = await getProduct(sellerId, id);
@@ -105,9 +105,9 @@ export async function makeShots(sellerId: string, plan: PlanId, id: string): Pro
   const refs = cleanPhotoIndexes(p.detail, p.images.length).slice(0, 3).map((i) => publicUrl(p.images[i]));
   if (!refs.length) throw new Error("연출 컷 기준으로 쓸 깨끗한 사진이 없어요(워터마크·글자 박힌 사진만 있어요).");
   const palette = p.detail.palette;
-  await withSeller(sellerId, async (tx) => {
+  const paid = await withSeller(sellerId, async (tx) => {
     await monthlyTopUp(tx, sellerId, plan);
-    await spend(tx, sellerId, CREDIT_COST.shot * shots.length, "연출 컷", id);
+    return spend(tx, sellerId, CREDIT_COST.shot * shots.length, "연출 컷", id, true);
   });
   const results = await Promise.allSettled(shots.map(async (s) => {
     const url = await waitShot((await requestShot(s, palette, refs)).status_url);
@@ -116,7 +116,7 @@ export async function makeShots(sellerId: string, plan: PlanId, id: string): Pro
   const done = results.flatMap((r, i) => (r.status === "fulfilled" ? [{ shot: shots[i], jpeg: r.value }] : []));
   const failed = shots.length - done.length;
   await withSeller(sellerId, async (tx) => {
-    if (failed) await grant(tx, sellerId, CREDIT_COST.shot * failed, "연출 컷 실패 환불", id, "refund");
+    if (await settle(tx, paid) && failed) await grant(tx, sellerId, CREDIT_COST.shot * failed, "연출 컷 실패 환불", id, "refund");
     if (!done.length) return;
     const paths = await savePhotos(tx, sellerId, done.map((x) => x.jpeg));
     const [row] = await tx<Product[]>`select images, detail from products where id = ${id} for update`;
@@ -131,21 +131,23 @@ export async function makeShots(sellerId: string, plan: PlanId, id: string): Pro
 /** 크레딧을 먼저 차감하고 생성한다. 생성이 실패하면 크레딧을 돌려준다. */
 export async function generateDetail(sellerId: string, plan: PlanId, id: string) {
   if (!hasFeature(plan, "detailPage")) throw new Error("요금제에서 상세페이지 기능이 꺼져 있어요");
-  const p = await withSeller(sellerId, async (tx) => {
+  const { p, paid } = await withSeller(sellerId, async (tx) => {
     const [row] = await tx<Product[]>`select * from products where id = ${id} for update`;
     if (!row) throw new Error("상품을 찾을 수 없어요");
     await monthlyTopUp(tx, sellerId, plan);
-    await spend(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성", id);
-    return row;
+    return { p: row, paid: await spend(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성", id, true) };
   });
   try {
     const detail = await generateDetailPage(input(p));
-    await withSeller(sellerId, (tx) => tx`
-      update products set detail = ${tx.json(detail)}, revisions = 0,
-        status = case when status in ('draft', 'upload_failed') then 'generated' else status end, updated_at = now()
-      where id = ${id}`);
+    await withSeller(sellerId, async (tx) => {
+      await tx`
+        update products set detail = ${tx.json(detail)}, revisions = 0,
+          status = case when status in ('draft', 'upload_failed') then 'generated' else status end, updated_at = now()
+        where id = ${id}`;
+      await settle(tx, paid);
+    });
   } catch (e) {
-    await withSeller(sellerId, (tx) => grant(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성 실패 환불", id, "refund"));
+    await withSeller(sellerId, async (tx) => { if (await settle(tx, paid)) await grant(tx, sellerId, CREDIT_COST.detailPage, "상세페이지 생성 실패 환불", id, "refund"); });
     throw e;
   }
   await rewardInviter(sellerId, "activated");

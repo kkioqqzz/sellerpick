@@ -56,6 +56,23 @@ describe("셀러 데이터 분리", () => {
 });
 
 describe("크레딧과 상세페이지", () => {
+  it("만들다 서버가 꺼지면 크레딧을 한 번만 돌려주고, 멈춘 업로드를 푼다", async () => {
+    const { releaseStuck } = await import("@/lib/ops");
+    const { settle, spend } = await import("@/lib/credits");
+    const s = await signUp("stuck@test.kr", "pw-cccc", "C"), pid = await createManual(s, fields);
+    const now = () => withSeller(s, (tx) => balance(tx, s)), before = await now();
+    const id = await withSeller(s, (tx) => spend(tx, s, 20, "상세페이지 생성", pid, true));
+    await sql`update products set status = 'uploading', updated_at = now() where id = ${pid}`;
+    await releaseStuck();
+    expect([await now(), (await getProduct(s, pid))!.status]).toEqual([before - 20, "uploading"]); // 아직 하는 중일 수 있다
+    await sql`update credit_ledger set created_at = now() - interval '31 minutes' where id = ${id}`;
+    await sql`update products set updated_at = now() - interval '31 minutes' where id = ${pid}`;
+    await releaseStuck();
+    await releaseStuck();
+    expect([await now(), (await getProduct(s, pid))!.status]).toEqual([before, "upload_failed"]);
+    expect(await withSeller(s, (tx) => settle(tx, id))).toBe(false); // 늦게 끝나도 또 돌려주지 않는다
+  });
+
   it("가입 선물 2개분 + 무료 첫 달 1개분, 실패하면 돌려주고, 모자라면 막는다", async () => {
     const s = await signUp("c@test.kr", "pw-cccc", "C");
     const pid = await createManual(s, fields);

@@ -16,13 +16,18 @@ export async function balance(tx: Tx, sellerId: string): Promise<number> {
 
 const lock = (tx: Tx, sellerId: string) => tx`select pg_advisory_xact_lock(hashtext(${sellerId}))`;
 
-/** 잔액 확인과 차감을 한 번에. 같은 셀러의 동시 차감은 잠금으로 줄을 세운다. */
-export async function spend(tx: Tx, sellerId: string, amount: number, reason: string, refId?: string) {
+/** 잔액 확인과 차감을 한 번에. 같은 셀러의 동시 차감은 잠금으로 줄을 세운다. 오래 걸리는 일은 settle 할 때까지 '안 끝남'으로 둔다. */
+export async function spend(tx: Tx, sellerId: string, amount: number, reason: string, refId?: string, unfinished = false): Promise<string> {
   await lock(tx, sellerId);
   const b = await balance(tx, sellerId);
   if (b < amount) throw new NotEnoughCredits(b, amount);
-  await tx`insert into credit_ledger (seller_id, delta, reason, ref_id, kind) values (${sellerId}, ${-amount}, ${reason}, ${refId ?? null}, 'use')`;
+  const [r] = await tx`
+    insert into credit_ledger (seller_id, delta, reason, ref_id, kind, unfinished) values (${sellerId}, ${-amount}, ${reason}, ${refId ?? null}, 'use', ${unfinished}) returning id`;
+  return r.id;
 }
+
+/** 크레딧을 쓴 일이 끝났다(성공이든, 돌려줬든). 이미 끊긴 일로 보고 돌려줬으면 false. */
+export const settle = async (tx: Tx, id: string) => (await tx`update credit_ledger set unfinished = false where id = ${id} and unfinished`).count > 0;
 
 export async function grant(tx: Tx, sellerId: string, amount: number, reason: string, refId?: string, kind: Kind = "bonus") {
   await tx`insert into credit_ledger (seller_id, delta, reason, ref_id, kind) values (${sellerId}, ${amount}, ${reason}, ${refId ?? null}, ${kind})`;

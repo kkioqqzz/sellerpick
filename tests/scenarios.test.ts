@@ -125,6 +125,38 @@ describe("쿠팡", () => {
     expect(mails[0]).toMatchObject({ to: "sup@test.kr", text: expect.stringContaining("2개에서 1개로") });
   });
 
+  it("고객이 받는 곳을 바꾸면 고치고, 이미 넘긴 발주면 새 주소를 공급처 메일로만 알린다", async () => {
+    const st = { boxes: [box(1, [item(11)])] };
+    coupang(st);
+    const { s, sup, pid, row } = await shop("move@test.kr", { ...CP, email: "sup@x.kr" });
+    await O.syncOrders(s, "standard");
+    const addr = async () => (await O.orderInfo(s, (await row("1-11")).id))!;
+    st.boxes[0].receiver = { ...st.boxes[0].receiver, addr2: "9층" };
+    await O.syncOrders(s, "standard");
+    expect((await addr()).주소).toBe("서울 중구 세종대로 1 9층");
+    expect(mails).toHaveLength(0); // 아직 아무 데도 안 넘겼다
+    await O.linkOrderProduct(s, (await row("1-11")).id, pid);
+    await O.syncOrders(s, "standard");
+    await O.mailSheet(s, sup);
+    mails.length = 0;
+    st.boxes[0].receiver = { ...st.boxes[0].receiver, safeNumber: "+82 502-9999-0000" };
+    await O.syncOrders(s, "standard");
+    expect([mails.length, (await addr()).연락처]).toEqual([0, "0502-9999-0000"]); // 안심번호만 바뀌면 조용히
+    st.boxes[0].receiver = { ...st.boxes[0].receiver, addr1: "부산 해운대구 우동 1" };
+    await O.syncOrders(s, "standard");
+    await O.syncOrders(s, "standard");
+    expect(mails.map((m) => m.text)).toEqual([expect.stringContaining("부산 해운대구 우동 1 9층")]);
+    mailFails = true;
+    st.boxes[0].receiver = { ...st.boxes[0].receiver, addr2: "1층" };
+    await O.syncOrders(s, "standard");
+    const [a] = await O.listAlerts(s);
+    expect(a.alert).toMatch(/받는 곳을 바꿨어요/);
+    expect(a.alert).not.toContain("해운대"); // 고객 주소는 암호화하지 않은 칸에 남기지 않는다
+    await O.submitTracking(s, (await row("1-11")).po_id!, "CJ대한통운", "123456789012");
+    st.boxes[0].receiver = { ...st.boxes[0].receiver, addr2: "2층" };
+    await O.syncOrders(s, "standard");
+    expect((await addr()).주소).toContain("1층"); // 이미 보낸 주문은 그대로
+  });
   it("환불 대기 중인 새 주문은 정리될 때까지 받지 않는다", async () => {
     const { s } = await shop("sc-cp4@test.kr", CP);
     const st = { boxes: [box(1, [item(1, { shippingCount: 2, holdCountForCancel: 1 })])] };
@@ -329,7 +361,7 @@ describe("도매꾹: 공식 문서의 응답 그대로", () => {
   };
   it("상품값·배송비·재고를 읽고 한도가 맞을 때만 넣는다", async () => {
     const it0 = readItem(doc.item.domeggook, "dome");
-    expect([it0.selling, it0.stock, it0.price(2), it0.ship(2), it0.min, it0.extra("63122"), it0.extra("06236")]).toEqual([true, 100, 3960, 4000, 2, 4000, 0]);
+    expect([it0.selling, it0.stock, it0.price(2), it0.ship(2), it0.min, it0.extra({ postCode: "63122", address: "제주" }), it0.extra({ postCode: "40207", address: "경북 울릉군 울릉읍 도동길 1" }), it0.extra(recipient)]).toEqual([true, 100, 3960, 4000, 2, 4000, 5000, 0]);
     const orders = serve({});
     expect(await domeggook.order(c, line, max(7920))).toBe("77");
     await expect(domeggook.order(c, { ...line, recipient: { ...line.recipient, postCode: "63122" } }, max(7920))).rejects.toThrow("한도"); // 제주 추가 배송비만큼 비싸다

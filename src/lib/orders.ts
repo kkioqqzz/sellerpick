@@ -145,8 +145,9 @@ async function pullSince(sellerId: string, platform: Platform) {
 
 async function pullOrders(sellerId: string, m: MarketCreds, live: Platform[], since: Date) {
   const viaPlayauto = m.platform === "playauto";
-  const known = new Map((await withSeller(sellerId, (tx) => tx`
-    select temu_order_sn as sn, quantity from orders where platform = ${m.platform} and ordered_at > now() - interval '60 days'`)).map((r) => [r.sn as string, r.quantity as number]));
+  const mine = new Map((await withSeller(sellerId, (tx) => tx`
+    select temu_order_sn as sn, quantity, recipient_enc from orders where platform = ${m.platform} and ordered_at > now() - interval '60 days'`)).map((r) => [r.sn as string, r as unknown as { quantity: number; recipient_enc: string }]));
+  const known = new Map([...mine].map(([sn, o]) => [sn, o.quantity]));
   const lines = (await market.fetchNew(m, since, known))
     .filter((l) => !viaPlayauto || !live.includes(playautoMall(String(l.ref.mall))!));
   // 같은 주문이 플레이오토와 직접 연결(또는 엑셀) 양쪽으로 들어와 두 번 발주되는 것을 막는다.
@@ -155,8 +156,12 @@ async function pullOrders(sellerId: string, m: MarketCreds, live: Platform[], si
     where (platform = 'playauto') <> ${viaPlayauto} and temu_parent_order_sn = any(${lines.map((l) => l.parentOrderSn)}::text[])`) : []).map((r) => r.sn));
   let added = 0, noAddress = 0;
   for (const l of lines) {
-    const had = known.get(l.orderSn);
-    if (had != null) { if (l.quantity < had) await shrinkOrder(sellerId, m.platform, l.orderSn, l.quantity); continue; }
+    const had = mine.get(l.orderSn);
+    if (had) {
+      if (l.quantity < had.quantity) await shrinkOrder(sellerId, m.platform, l.orderSn, l.quantity);
+      if (had.recipient_enc && l.recipient.address && !/\*/.test(l.recipient.address + l.recipient.name)) await moveOrder(sellerId, m.platform, l.orderSn, had.recipient_enc, l.recipient);
+      continue;
+    }
     if (seen.has(l.parentOrderSn)) continue;
     // 주소가 아직 안 온 주문을 받아 두면 빈 주소로 발주된다. 다음 수집 때 다시 보고, 한 시간이 넘으면 알린다.
     if (!l.recipient.address) { if (Date.now() - +l.orderedAt > 36e5) noAddress++; continue; }
@@ -183,11 +188,29 @@ async function shrinkOrder(sellerId: string, platform: Platform, orderSn: string
   if (told) await tellSupplier(sellerId, told.id, told.msg);
 }
 
+/** 고객이 주문한 뒤 받는 곳을 바꿨다. 공급처가 보내기 전이면 고치고, 이미 넘긴 발주는 공급처에 알린다. 안심번호만 바뀐 것은 알리지 않는다. */
+async function moveOrder(sellerId: string, platform: Platform, orderSn: string, oldEnc: string, now: Recipient) {
+  const old = JSON.parse(decrypt(oldEnc)) as Recipient, r = { ...now, phone: krPhone(now.phone) };
+  const key = (x: Recipient) => [x.name, x.postCode, x.address].join("|").replace(/\s/g, "");
+  const moved = key(old) !== key(r);
+  if (!moved && (old.phone === r.phone || !r.phone)) return;
+  const told = await withSeller(sellerId, async (tx) => {
+    const [o] = await tx`
+      update orders o set recipient_enc = ${encrypt(JSON.stringify(r))}, recipient_masked = ${maskRecipient(r)}
+      where o.platform = ${platform} and o.temu_order_sn = ${orderSn} and o.recipient_enc = ${oldEnc}
+        and (o.status = 'new' or (o.status = 'ordered' and exists (select 1 from purchase_orders po where po.order_id = o.id and po.status = 'sent')))
+      returning o.goods_name, (select po.id from purchase_orders po where po.order_id = o.id and po.sheet_sent_at is not null) as po_id`;
+    return o;
+  });
+  if (moved && told?.po_id) await tellSupplier(sellerId, told.po_id, `${orderSn} ${told.goods_name}: 고객이 받는 곳을 바꿨어요`,
+    `새로 받는 곳: ${r.name}, ${r.phone}, (${r.postCode}) ${r.address}`);
+}
+
 /**
  * 이미 넘긴 발주가 바뀌었다고 공급처에 알린다. 메일 주소가 있으면 메일로 보내고, 없거나 못 보냈거나 도매몰이면
- * 셀러가 직접 알리도록 주문 화면과 할 일 메일에 띄운다.
+ * 셀러가 직접 알리도록 주문 화면과 할 일 메일에 띄운다. detail 은 고객 정보라 공급처 메일에만 넣고 저장하지 않는다.
  */
-async function tellSupplier(sellerId: string, poId: string, msg: string) {
+async function tellSupplier(sellerId: string, poId: string, msg: string, detail = "") {
   const [s] = await withSeller(sellerId, (tx) => tx`
     select s.name, s.contact_email, po.mall_order_no, po.mall_sending_at from purchase_orders po join suppliers s on s.id = po.supplier_id where po.id = ${poId}`);
   const mall = s.mall_order_no || s.mall_sending_at;
@@ -196,11 +219,11 @@ async function tellSupplier(sellerId: string, poId: string, msg: string) {
     const seller = await sellerOf(sellerId);
     sent = await sendMail({
       to: s.contact_email, replyTo: seller.email, subject: `[셀러픽] ${seller.name} 발주 변경 (${today()})`,
-      text: `${s.name} 담당자님, 보내 드린 발주가 바뀌었어요.\n\n${msg}\n\n이미 보내셨다면 이 메일에 답장해 주세요.`,
+      text: `${s.name} 담당자님, 보내 드린 발주가 바뀌었어요.\n\n${[msg, detail].filter(Boolean).join("\n")}\n\n이미 보내셨다면 이 메일에 답장해 주세요.`,
     }).catch((e) => { console.error("발주 변경 메일 실패", (e as Error).message); return false; });
   }
   if (!sent) await withSeller(sellerId, (tx) => tx`
-    update purchase_orders set alert = ${mall ? `${msg}. 도매몰${s.mall_order_no ? ` 주문 ${s.mall_order_no}` : ""}도 바꿔 주세요` : msg} where id = ${poId}`);
+    update purchase_orders set alert = concat_ws(' / ', alert, ${mall ? `${msg}. 도매몰${s.mall_order_no ? ` 주문 ${s.mall_order_no}` : ""}도 바꿔 주세요` : msg}::text) where id = ${poId}`);
 }
 
 export const listAlerts = (sellerId: string) => withSeller(sellerId, (tx) => tx<{ id: string; alert: string; supplier: string }[]>`

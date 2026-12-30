@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { CARRIERS } from "./carriers";
 import { decryptOffice, encryptedParts } from "./office-crypto";
+import { readXls } from "./xls";
 
 /** 발주서 한 칸에 들어갈 값. f: null 은 공급처 양식에 있지만 우리가 채울 값이 없는 칸(빈칸으로 둔다). */
 export const FIELDS = {
@@ -123,7 +124,7 @@ const isCfb = (b: Buffer) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && 
 
 /**
  * 셀러·공급처가 실제로 주고받는 표 파일을 모두 읽는다:
- * xlsx·xlsm, 비밀번호 걸린 xlsx, xls 이름의 HTML 표(관리자 화면 내려받기), CSV·TSV(UTF-8·CP949).
+ * xlsx·xlsm, 비밀번호 걸린 xlsx, 옛 xls, xls 이름의 HTML 표(관리자 화면 내려받기), CSV·TSV(UTF-8·CP949).
  */
 export async function readBook(buf: Buffer, filename: string, password = ""): Promise<Book> {
   if (encryptedParts(buf)) buf = decryptOffice(buf, password);
@@ -143,8 +144,13 @@ export async function readBook(buf: Buffer, filename: string, password = ""): Pr
       }),
     };
   }
-  // shortcut: 옛 xls(BIFF)는 SheetJS 공식 배포처(cdn.sheetjs.com)가 열려야 읽을 수 있다. 그때 여기서 읽는다.
-  if (isCfb(buf)) throw new Error("옛 엑셀(xls) 파일이에요. 엑셀에서 '다른 이름으로 저장 → Excel 통합 문서(xlsx)'로 바꿔 올려 주세요");
+  if (isCfb(buf)) {
+    try { return { format: "xlsx", sheets: readXls(buf).map((s) => ({ name: s.name, rows: s.rows.map((r) => r.map(cellText)) })) }; }
+    catch (e) {
+      throw new Error((e as Error).message === "password" ? "비밀번호가 걸린 옛 엑셀(xls) 파일이에요. 엑셀에서 비밀번호를 풀고 'xlsx'로 저장해 올려 주세요"
+        : "옛 엑셀(xls) 파일을 열지 못했어요. 엑셀에서 열어 'xlsx'로 다시 저장해 올려 주세요");
+    }
+  }
   if (buf.includes(0)) throw new Error("엑셀(xlsx·xls)이나 CSV 파일만 올릴 수 있어요");
   const { text, cp949 } = decodeText(buf);
   // HTML 표로 된 'xls'는 받는 쪽도 대개 xlsx 를 받으니 내보낼 때는 xlsx 로 만든다.

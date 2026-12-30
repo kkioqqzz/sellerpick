@@ -61,7 +61,7 @@ export async function signUpAction(f: FormData) {
 
 export async function logInAction(f: FormData) {
   await attempt("/login", async () => {
-    // shortcut: x-forwarded-for 는 앞단 프록시가 덮어쓴다고 가정함. 프록시 없이 직접 열면 IP 제한은 우회될 수 있음(이메일 제한은 그대로).
+    // x-forwarded-for 는 앞단 Caddy 가 실제 접속 IP 로 덮어쓴다(deploy/setup.sh). 앱은 127.0.0.1 로만 열려 직접 부를 수 없다.
     const ip = await clientIp();
     const id = await logIn(str(f, "email"), str(f, "password"), ip);
     if (!id) throw new Error("이메일이나 비밀번호가 맞지 않아요");

@@ -43,6 +43,9 @@ export function tier(v: unknown, qty: number): number | null {
   return Number.isFinite(hit[1]) ? hit[1] : null;
 }
 
+// 섬이 대부분인 군·면. shortcut: 다리로 이어져 추가금이 없는 곳도 더해 한도를 넉넉히 볼 뿐이고, 실제 결제 금액은 도매꾹이 정한다. 도매꾹이 섬 목록을 주면 바꾼다.
+const ISLANDS = /울릉군|옹진군|신안군|완도군|(욕지|한산|사량|삼산|옥도|위도|낙월|서도|조도)면/;
+
 /** 상품상세정보 API(4.6) 답을 읽는다. */
 export function readItem(d: any, market: Creds["market"]): MallItem {
   const deli = (market === "supply" && d.deli?.supply) || d.deli?.dome || {}, pay = deli.pay ?? d.deli?.pay;
@@ -63,7 +66,7 @@ export function readItem(d: any, market: Creds["market"]): MallItem {
       if (!o) return combo || !code ? null : { add: 0, stock: null };
       return Number(o.hid) === 0 && Number(o[on]) === 1 ? { add: Number(o[add]) || 0, stock: combo ? Number(o.qty) || 0 : null } : null;
     },
-    extra: (zip) => (/^63/.test(zip) ? Number(d.deli?.feeExtra?.jeju) || 0 : 0), // shortcut: 제주만 본다. 섬 우편번호 표를 넣으면 islands 도 더한다
+    extra: (r) => Number(/^63/.test(r.postCode) ? d.deli?.feeExtra?.jeju : ISLANDS.test(r.address) ? d.deli?.feeExtra?.islands : 0) || 0,
     price: (q) => tier(d.price?.[market], q),
     ship: (q) => {
       if (pay === "무료배송") return 0;
@@ -121,7 +124,7 @@ export const domeggook: MallAdapter<Creds> = {
     if (opt.stock != null && opt.stock < l.qty) throw new MallError(`도매꾹 옵션 재고가 ${opt.stock}개뿐이에요`);
     const each = it.price(l.qty);
     if (each == null) throw new MallError("도매꾹에서 상품값을 확인하지 못했어요");
-    assertPrice("도매꾹", (each + opt.add) * l.qty, it.ship(l.qty) + it.extra(r.postCode), max);
+    assertPrice("도매꾹", (each + opt.add) * l.qty, it.ship(l.qty) + it.extra(r), max);
     const send = (who: "P" | "S") => call("POST", {
       ver: "4.3", mode: "setOrder", aid: c.apiKey, id: c.id, sId: c.sId, receipt: "0", notify: "false", market: c.market,
       [`item[${l.code}]`]: `${c.market}||${who}||${code || "00"}|${l.qty}||${cut(l.orderNo, 256)}||${cut(r.memo ?? "", 256)}`,
