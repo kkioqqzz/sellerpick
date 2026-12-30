@@ -35,7 +35,7 @@ export default async function Credits({ searchParams }: { searchParams: Search }
         <label htmlFor="depositor">입금자 이름</label>
         <input id="depositor" name="depositor" autoComplete="name" maxLength={30} required />
         <button className="btn primary block" style={{ marginTop: 16 }} disabled={!process.env.BANK_ACCOUNT}>{process.env.BANK_ACCOUNT ? "계좌이체로 신청" : "입금 계좌 준비 중"}</button>
-        <p className="hint">부가세가 들어 있는 금액이에요. <a href="/refund">환불 규정</a></p>
+        <p className="hint">부가세가 들어 있는 금액이에요. 쓴 크레딧은 환불되지 않고, 7일이 지나면 남은 금액의 10%(만 원 아래는 1,000원)를 빼고 환불해요. 무료 크레딧으로 먼저 써 보세요. <a href="/refund">환불 규정</a></p>
       </form>
       <div className="card">
         <h2>사용 내역</h2>
