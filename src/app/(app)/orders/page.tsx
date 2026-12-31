@@ -9,8 +9,9 @@ import { listProducts } from "@/lib/products";
 import { SMARTSTORE, isSmartstore, trackingExports } from "@/lib/order-import";
 import {
   cancelOrderAction, clearAlertAction, createTestOrderAction, delayOrderAction, dropClaimAction, finishClaimAction, openClaimAction, importOrdersAction, linkProductAction, mailSheetAction, markManualAction, retryPushAction, sellerTrackingAction, syncOrdersAction,
-  trackingFileAction,
+  trackingFileAction, trackingTextAction,
 } from "../../actions";
+import { PasteTracking } from "@/components/paste-tracking";
 import { CopyFields, CopySheet, DownloadSheet, FilePick, ShareSheet } from "@/components/sheet-buttons";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { I } from "@/components/icons";
@@ -145,7 +146,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
       <Flash searchParams={searchParams} ok={{
         synced: "판매처 주문을 불러왔어요.", linked: "상품을 이었어요. 같은 판매처 상품의 다음 주문부터는 자동으로 공급처가 붙어요.",
         testOrder: "테스트 주문을 만들었어요. 공급처별 발주서에 들어갔어요.", mailed: "발주서를 메일로 보냈어요.",
-        filed: "송장 파일을 넣고 판매처에 등록했어요.", copied: "복사했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급처 화면에 환급 대기로 남아요.",
+        filed: "송장을 넣고 판매처에 등록했어요.", copied: "복사했어요.", canceled: "주문을 취소했어요. 미리 지급한 돈은 공급처 화면에 환급 대기로 남아요.",
         imported: "주문을 넣었어요. 공급처가 정해진 상품은 바로 발주서로 들어가요.", importedSame: "이미 넣은 주문이에요. 새로 들어간 건 없어요.",
         tracked: "송장을 넣었어요.", delayed: "발송 기한을 미뤘어요.", claimed: "요청을 접수했어요.", claimDone: "요청을 끝냈어요. 돌려받을 돈은 공급처 화면에 환급 대기로 남아요.",
         claimDropped: "요청을 없앴어요.", pushed: "판매처에 송장을 등록했어요.",
@@ -181,6 +182,7 @@ export default async function Orders({ searchParams }: { searchParams: Search })
             <span className="t"><b>송장 파일 올리기</b><small className="wrap">공급처가 택배사·송장번호를 채워 보낸 파일을 그대로 올리면 판매처까지 한 번에 등록해요. 엑셀·CSV·비밀번호 걸린 엑셀, 공급처 자체 양식도 돼요.</small></span>
             <FilePick label="파일 고르기" />
           </form>
+          <PasteTracking action={trackingTextAction.bind(null, "/orders")} title="카톡·문자로 받은 송장 붙여 넣기" />
         </div>
       )}
       {!groups.length && !fresh.length && <div className="notice"><I name="check" /><span>지금 보낼 발주서가 없어요. 새 주문이 들어오면 공급처별로 바로 묶여요.</span></div>}

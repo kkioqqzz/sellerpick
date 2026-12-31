@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
 import { supplierByToken } from "@/lib/suppliers";
 import { openPurchaseOrders, recentCanceled } from "@/lib/orders";
-import { supplierTrackingAction, supplierTrackingFileAction } from "../../actions";
+import { supplierTrackingAction, supplierTrackingFileAction, supplierTrackingTextAction } from "../../actions";
 import { CopyText, FilePick } from "@/components/sheet-buttons";
 import { I } from "@/components/icons";
 import { Flash, type Search } from "@/components/ui";
+import { PasteTracking } from "@/components/paste-tracking";
 import { TrackingForm } from "@/components/tracking-form";
 
 export const metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -25,7 +26,7 @@ export default async function SupplierLink({ params, searchParams }: { params: P
         <h1>{sup.name} 발주 목록</h1>
         <p className="sub">상품을 보내신 뒤 택배사와 송장번호를 넣어 주세요. 넣으면 바로 셀러에게 전달돼요.</p>
       </div></div>
-      <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다.", filed: "송장 파일을 받았어요. 감사합니다." }} />
+      <Flash searchParams={searchParams} ok={{ tracked: "송장을 전달했어요. 감사합니다.", filed: "송장을 받았어요. 감사합니다." }} />
 
       {canceled.length > 0 && (
         <div className="alert" role="alert"><div>
@@ -44,6 +45,7 @@ export default async function SupplierLink({ params, searchParams }: { params: P
             </form>
           </div>
           <p className="hint" style={{ margin: "-4px 0 12px" }}>받은 파일의 택배사·송장번호 칸을 채워 올리면 한 번에 끝나요. 쓰시는 송장 파일(받는분·연락처·송장번호가 있는 것)을 그대로 올려도 돼요. 이름·주소는 눌러서 복사돼요.</p>
+          <PasteTracking action={supplierTrackingTextAction.bind(null, token)} title="송장을 글로 붙여 넣기" />
         </>
       )}
       {waiting.length > 0 && (

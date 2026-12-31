@@ -6,7 +6,7 @@ import { listClaims, listPayouts, openPurchaseOrders } from "@/lib/orders";
 import { hasFeature } from "@/lib/plans";
 import {
   addDepositAction, connectMallAction, mailSheetAction, mallOrderAction, markPaidAction, placeMallAction, resolveClaimAction, rotateLinkAction, sellerTrackingAction, setTrustedAction, shipFeeAction,
-  sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction,
+  sheetColumnsAction, sheetTemplateAction, supplierMailAction, trackingFileAction, trackingTextAction,
 } from "../../../actions";
 import { DEFAULT_TEMPLATE, FIELDS, FORMATS } from "@/lib/order-sheet";
 import { getSheetTemplate } from "@/lib/orders";
@@ -14,6 +14,7 @@ import { CopySheet, DownloadSheet, FilePick } from "@/components/sheet-buttons";
 import { Flash, Top, won, type Search } from "@/components/ui";
 import { Toggle } from "@/components/app-frame";
 import { I } from "@/components/icons";
+import { PasteTracking } from "@/components/paste-tracking";
 import { TrackingForm } from "@/components/tracking-form";
 import { TimePicks } from "@/components/time-picks";
 import { getAutomation } from "@/lib/automation";
@@ -43,7 +44,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         created: "공급사를 추가했어요. 아래 전용 링크를 공급사에 보내 주세요.", rotated: "링크를 새로 만들었어요. 예전 링크는 이제 안 열려요.",
         paid: "지급 완료로 표시했어요.", tracked: "송장을 넣었어요.", trusted: "바꿨어요.", deposited: "예치금을 기록했어요.",
         resolved: "환급을 정리했어요.", template: "발주서 양식을 바꿨어요. 다음 발주서부터 이 칸대로 나가요.", mailed: "발주서를 메일로 보냈어요.",
-        filed: "송장 파일을 넣고 판매처에 등록했어요.", mailSaved: "발주 메일을 저장했어요.", copied: "복사했어요.",
+        filed: "송장을 넣고 판매처에 등록했어요.", mailSaved: "발주 메일을 저장했어요.", copied: "복사했어요.",
         mallOn: "도매몰에 연결했어요.", mallOff: "도매몰 연결을 끊었어요.", mallPlaced: "도매몰에 주문을 넣었어요. 송장이 나오면 자동으로 가져와요.", mallSaved: "저장했어요.", shipSaved: "배송비를 저장했어요. 다음 발주부터 붙어요.",
       }} />
 
@@ -242,6 +243,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         <div className="sec">
           <h2>송장 대기 <small>{waiting.length}건</small></h2>
           <p className="hint" style={{ margin: "-4px 0 8px" }}>공급사가 메일·전화로 송장을 알려 주면 여기서 대신 넣어도 돼요.</p>
+          <PasteTracking action={trackingTextAction.bind(null, `/suppliers/${sup.id}`)} title="카톡·문자로 받은 송장 붙여 넣기" />
           <div className="panel">
             {waiting.map((o) => (
               <div key={o.id}>
