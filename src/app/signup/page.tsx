@@ -7,8 +7,9 @@ import { REF_COOKIE, marketerReferral } from "@/lib/marketers";
 import { CREDIT_COST, INVITE, PLANS, SIGNUP_BONUS_CREDITS } from "@/lib/plans";
 
 export default async function SignUp({ searchParams }: { searchParams: Search }) {
-  const code = String((await searchParams).code ?? "").slice(0, 20);
-  const referred = await marketerReferral(code, (await cookies()).get(REF_COOKIE)?.value);
+  const q = await searchParams;
+  const code = String(q.code ?? "").slice(0, 20), ref = String(q.r ?? "").slice(0, 36);
+  const referred = await marketerReferral(code, [ref, (await cookies()).get(REF_COOKIE)?.value]);
   return (
     <main className="auth">
       <form className="card" action={signUpAction}>
@@ -16,6 +17,7 @@ export default async function SignUp({ searchParams }: { searchParams: Search })
         <h1>가입하기</h1>
         <p className="sub">가입하면 첫 달에 상세페이지 {(SIGNUP_BONUS_CREDITS + PLANS.free.monthlyCredits) / CREDIT_COST.detailPage}개를 무료로 만들 수 있어요</p>
         <Flash searchParams={searchParams} />
+        {ref && <input type="hidden" name="ref" value={ref} />}
         <label htmlFor="name">상호 또는 이름</label>
         <input id="name" name="name" autoComplete="organization" required />
         <label htmlFor="email">이메일</label>

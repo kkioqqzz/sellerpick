@@ -44,8 +44,8 @@ const lines = (f: FormData, k: string) => str(f, k).split("\n").map((s) => s.tri
 const clientIp = async () => (await headers()).get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
 
 export async function signUpAction(f: FormData) {
-  const code = str(f, "invite");
-  await attempt(code ? `/signup?code=${encodeURIComponent(code)}` : "/signup", async () => {
+  const back = new URLSearchParams(["code", "r"].flatMap((k) => { const v = str(f, k === "r" ? "ref" : "invite"); return v ? [[k, v]] : []; }));
+  await attempt(back.size ? `/signup?${back}` : "/signup", async () => {
     const email = str(f, "email"), pw = str(f, "password"), name = str(f, "name");
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("이메일을 확인해 주세요");
     if (pw.length < 8) throw new Error("비밀번호는 8자 이상이에요");
@@ -53,7 +53,7 @@ export async function signUpAction(f: FormData) {
     if (f.get("agreeTerms") !== "on" || f.get("agreePrivacy") !== "on") throw new Error("이용약관과 개인정보 수집에 동의해 주세요");
     await checkSignupLimit(await clientIp());
     const jar = await cookies();
-    await startSession(await signUp(email, pw, name, str(f, "invite"), jar.get(REF_COOKIE)?.value));
+    await startSession(await signUp(email, pw, name, str(f, "invite"), [str(f, "ref"), jar.get(REF_COOKIE)?.value]));
     jar.delete(REF_COOKIE);
     return "/";
   });

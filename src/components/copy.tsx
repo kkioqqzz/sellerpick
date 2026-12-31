@@ -14,20 +14,3 @@ export function CopyButton({ text, label = "복사", className = "btn sm" }: { t
     </button>
   );
 }
-
-/** SNS를 고르면 그 SNS용 링크가 나온다. */
-export function LinkPicker({ base, sources }: { base: string; sources: [string, string][] }) {
-  const [src, setSrc] = useState(sources[0][0]);
-  const link = `${base}?s=${src}`;
-  return (
-    <>
-      <div className="chips" role="group" aria-label="올릴 SNS">
-        {sources.map(([id, name]) => (
-          <button key={id} type="button" aria-pressed={id === src} onClick={() => setSrc(id)}>{name}</button>
-        ))}
-      </div>
-      <input className="link" readOnly value={link} aria-label="내 링크" onFocus={(e) => e.currentTarget.select()} />
-      <CopyButton text={link} label="링크 복사" className="btn primary" />
-    </>
-  );
-}

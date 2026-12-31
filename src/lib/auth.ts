@@ -14,9 +14,9 @@ const SESSION_DAYS = 30;
 
 export type Seller = { id: string; email: string; name: string; plan: PlanId; plan_until: Date | null; verified: boolean };
 
-export async function signUp(email: string, password: string, name: string, inviteCode = "", ref?: string): Promise<string> {
+export async function signUp(email: string, password: string, name: string, inviteCode = "", refs?: (string | undefined)[]): Promise<string> {
   // 코드 칸에는 마케터 추천 코드나 친구 초대 코드가 온다. 한 가입은 한쪽에만 잡힌다.
-  const marketer = await marketerReferral(inviteCode, ref);
+  const marketer = await marketerReferral(inviteCode, refs);
   const inviter = marketer ? null : await inviterByCode(inviteCode);
   const hash = await hashPassword(password);
   const [s] = await sql`

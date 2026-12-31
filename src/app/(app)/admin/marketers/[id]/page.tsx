@@ -1,9 +1,10 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
-import { SOURCES, marketerById, signupsForAdmin } from "@/lib/marketers";
+import { journeys, marketerById } from "@/lib/marketers";
 import { sourceStats } from "@/lib/payouts";
 import { CopyButton } from "@/components/copy";
+import { JourneyLine } from "@/components/journey";
 import { MonthNav, pickMonth } from "@/components/month-nav";
 import { SourceTable } from "@/components/source-table";
 import { Flash, Top, won, type Search } from "@/components/ui";
@@ -15,7 +16,7 @@ export default async function AdminMarketer({ params, searchParams }: { params: 
   const m = await marketerById(id);
   if (!m) notFound();
   const month = pickMonth((await searchParams).m);
-  const [sources, signups] = await Promise.all([sourceStats(id, month), signupsForAdmin(id)]);
+  const [sources, signups] = await Promise.all([sourceStats(id, month), journeys(id)]);
   const [forId, token] = ((await cookies()).get("sp_setup")?.value ?? "").split(".");
   const base = process.env.APP_URL ?? "";
   const setup = forId === id && token ? `${base}/m/start/${token}` : null;
@@ -50,7 +51,7 @@ export default async function AdminMarketer({ params, searchParams }: { params: 
           {signups.map((s) => (
             <div key={s.seller_id} className="row">
               <span className="t"><b>{s.name ?? "탈퇴한 셀러"} <span className="sub small">{s.email}</span></b>
-                <small>{SOURCES[s.source]} · {new Date(s.created_at).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })} 가입 · 낸 돈 {won(s.paid_krw)}{s.excluded && " · 정산에서 뺌"}</small></span>
+                <JourneyLine j={s} /><small>낸 돈 {won(s.paid_krw)}{s.excluded && " · 정산에서 뺌"}</small></span>
               <form action={excludeSignupAction.bind(null, id, s.seller_id, !s.excluded)}><button className="btn sm">{s.excluded ? "다시 넣기" : "정산에서 빼기"}</button></form>
             </div>
           ))}
