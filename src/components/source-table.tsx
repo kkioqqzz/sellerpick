@@ -2,7 +2,7 @@ import { SOURCES, type Source } from "@/lib/marketers";
 
 /** SNS별 클릭·가입·결제. 클릭 1위와 결제 1위가 다르면 어디에 힘을 줄지 알려 준다. */
 export function SourceTable({ rows }: { rows: { source: Source; clicks: number; signups: number; sellers: number }[] }) {
-  if (!rows.length) return <p className="sub">아직 들어온 사람이 없어요. SNS별 링크를 올리면 여기에 쌓여요.</p>;
+  if (!rows.length) return <p className="sub">아직 들어온 사람이 없어요. 링크를 올리면 여기에 쌓여요.</p>;
   const top = (k: "clicks" | "sellers") => rows.reduce((a, b) => (b[k] > a[k] ? b : a));
   const pay = top("sellers"), click = top("clicks");
   return (

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { sql } from "./db";
 import { decrypt, encrypt, hashPassword, sha256, verifyPassword } from "./crypto";
 import { sendMail } from "./mailer";
+import { MARKETER } from "./plans";
 
 // 운영에 필요한 것들: 비밀번호 재설정, 탈퇴, 매일 정리(요금제 기간·세션·고객 정보 보관 기간).
 
@@ -82,6 +83,8 @@ export async function dailyMaintenance() {
     update sellers set plan = 'free', plan_until = null where plan_until < now() returning id`;
   const sessions = await sql`delete from sessions where expires_at < now()`;
   await sql`delete from password_resets where expires_at < now()`;
+  // 가입 인정 기간이 지난 클릭은 숫자만 남기고 사람을 잇는 값은 지운다.
+  await sql`update marketer_clicks set token = null where token is not null and last_at < now() - make_interval(days => ${MARKETER.cookieDays})`;
   // 끝난 주문(테무 송장 등록·직접 처리·취소)의 받는 분 정보는 보관 기간이 지나면 지운다.
   const purged = await sql`
     update orders o set recipient_enc = '', recipient_masked = '보관 기간 지나 지움', recipient_purged_at = now()

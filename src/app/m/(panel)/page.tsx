@@ -1,7 +1,8 @@
-import { SOURCES, requireMarketer } from "@/lib/marketers";
+import { journeys, requireMarketer } from "@/lib/marketers";
 import { isClosed, monthRows, settlements, sourceStats } from "@/lib/payouts";
 import { MARKETER } from "@/lib/plans";
-import { CopyButton, LinkPicker } from "@/components/copy";
+import { CopyButton } from "@/components/copy";
+import { JourneyLine } from "@/components/journey";
 import { MonthNav, pickMonth } from "@/components/month-nav";
 import { SourceTable } from "@/components/source-table";
 import { won, type Search } from "@/components/ui";
@@ -12,10 +13,12 @@ const NOTICE = "이 게시물의 링크로 결제가 일어나면 셀러픽에�
 export default async function MarketerHome({ searchParams }: { searchParams: Search }) {
   const m = await requireMarketer();
   const month = pickMonth((await searchParams).m);
-  const [[live], sources, closed, past] = await Promise.all([monthRows(month, m.id), sourceStats(m.id, month), isClosed(month), settlements({ marketerId: m.id, month })]);
+  const [[live], sources, closed, past, people] = await Promise.all([monthRows(month, m.id), sourceStats(m.id, month), isClosed(month), settlements({ marketerId: m.id, month }), journeys(m.id)]);
   // 확정한 달은 나중에 제외·환불이 생겨도 확정한 금액을 보여 준다.
   const st = past[0];
   const r = !closed ? live : { ...live, net: st?.net_krw ?? 0, rate: st?.rate ?? live.rate, fee: st?.fee_krw ?? 0, carried: st?.carried_krw ?? 0 };
+  const link = `${process.env.APP_URL ?? ""}/r/${m.code}`;
+  const counted = people.filter((j) => !j.excluded);
   const next = m.fixed_rate == null ? [...MARKETER.tiers].reverse().find((t) => t.from > r.sellers && t.rate > r.rate) : undefined;
   return (
     <>
@@ -34,7 +37,8 @@ export default async function MarketerHome({ searchParams }: { searchParams: Sea
 
         <section className="card">
           <h2>내 링크</h2>
-          <LinkPicker base={`${process.env.APP_URL ?? ""}/r/${m.code}`} sources={Object.entries(SOURCES)} />
+          <input className="link" readOnly value={link} aria-label="내 링크" />
+          <CopyButton text={link} label="링크 복사" className="btn primary" />
           <p className="hint">링크를 못 누르는 곳에서는 가입할 때 추천 코드 <b>{m.code}</b>를 적게 해 주세요.</p>
           {m.discount_pct > 0 && <p className="tip">내 링크나 코드로 가입한 셀러는 첫 요금제 결제를 {m.discount_pct}% 할인받아요.</p>}
         </section>
@@ -52,6 +56,15 @@ export default async function MarketerHome({ searchParams }: { searchParams: Sea
         <section className="card">
           <h2>SNS별 비교</h2>
           <SourceTable rows={sources} />
+        </section>
+
+        <section className="card wide">
+          <h2>사람별 진행</h2>
+          {counted.length === 0 && <p className="sub">아직 가입한 사람이 없어요.</p>}
+          {[counted.slice(0, 10), counted.slice(10)].map((list, i) => {
+            const rows = list.map((j) => <div key={j.seller_id} className="row"><span className="t"><b>손님 {j.no}</b><JourneyLine j={j} /></span></div>);
+            return i ? list.length > 0 && <details key={i}><summary>{list.length}명 더 보기</summary>{rows}</details> : rows;
+          })}
         </section>
 
         <section className="card wide">
